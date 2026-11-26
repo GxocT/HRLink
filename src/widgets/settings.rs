@@ -75,7 +75,7 @@ pub fn render_settings(app: &mut App, f: &mut Frame, area: Rect) {
                 .borders(Borders::ALL)
                 .title("Settings (enter toggle/edit, esc close)"),
         )
-        .highlight_style(Style::default().add_modifier(Modifier::REVERSED))
+        .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED))
         .highlight_symbol(">> ");
 
     f.render_widget(Clear, area);

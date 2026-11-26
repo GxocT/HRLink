@@ -99,7 +99,7 @@ pub fn render_table(f: &mut Frame, area: Rect, app: &App) {
                 .title(title)
                 .border_style(Style::default().fg(theme::FG_FRAME)),
         )
-        .highlight_style(Style::default().add_modifier(Modifier::BOLD));
+        .row_highlight_style(Style::default().add_modifier(Modifier::BOLD));
 
     f.render_widget(table, area);
 }

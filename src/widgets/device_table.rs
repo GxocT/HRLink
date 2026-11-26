@@ -46,5 +46,5 @@ pub fn device_table(selected: Option<usize>, devices: &[DeviceInfo]) -> Table<'_
             .title("Detected Devices")
             .borders(Borders::ALL),
     )
-    .highlight_style(selected_style)
+    .row_highlight_style(selected_style)
 }

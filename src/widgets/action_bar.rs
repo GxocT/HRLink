@@ -1,5 +1,5 @@
 use ratatui::{
-    layout::{Alignment, Constraint},
+    layout::{Constraint, HorizontalAlignment},
     style::Style,
     text::Line,
     widgets::{Cell, Row, Table},
@@ -42,7 +42,7 @@ pub fn action_bar(
     widths.push(Constraint::Fill(1));
     let mut cells: Vec<Cell> = hints.into_iter().map(Cell::from).collect();
     cells.push(Cell::from(
-        Line::from(env!("CARGO_PKG_VERSION")).alignment(Alignment::Right),
+        Line::from(env!("CARGO_PKG_VERSION")).alignment(HorizontalAlignment::Right),
     ));
     let info_rows = vec![Row::new(cells).style(Style::default().fg(theme::FG_MUTED))];
 
@@ -50,27 +50,36 @@ pub fn action_bar(
 }
 
 /// The bottom hint row of the heart rate dashboard: the keys that actually work there
-/// (`q`/`s`/`c` belong to the device list, not this screen) plus the version, which
-/// keeps its place at the right edge because these hints always leave room for it.
-pub fn dashboard_action_bar() -> Table<'static> {
-    let info_rows = vec![
-        Row::new(vec![
-            Cell::from("[ctrl+c → exit]"),
-            Cell::from("[o → settings]"),
-            Cell::from(Line::from(env!("CARGO_PKG_VERSION")).alignment(Alignment::Right)),
-        ])
-        .style(Style::default().fg(theme::FG_MUTED)),
+/// (`q`/`s`/`c` belong to the device list, not this screen), the chart quick toggles
+/// naming the action they currently perform, and the version, which keeps its place at
+/// the right edge because these hints always leave room for it.
+pub fn dashboard_action_bar(bpm_visible: bool, rr_visible: bool) -> Table<'static> {
+    let hints = vec![
+        "[ctrl+c → exit]".to_string(),
+        "[o → settings]".to_string(),
+        if bpm_visible {
+            "[b → hide BPM]".to_string()
+        } else {
+            "[b → show BPM]".to_string()
+        },
+        if rr_visible {
+            "[r → hide RR]".to_string()
+        } else {
+            "[r → show RR]".to_string()
+        },
     ];
+    let mut widths: Vec<Constraint> = hints
+        .iter()
+        .map(|hint| Constraint::Length(hint.chars().count() as u16))
+        .collect();
+    widths.push(Constraint::Fill(1));
+    let mut cells: Vec<Cell> = hints.into_iter().map(Cell::from).collect();
+    cells.push(Cell::from(
+        Line::from(env!("CARGO_PKG_VERSION")).alignment(HorizontalAlignment::Right),
+    ));
+    let info_rows = vec![Row::new(cells).style(Style::default().fg(theme::FG_MUTED))];
 
-    Table::new(
-        info_rows,
-        [
-            Constraint::Length(15),
-            Constraint::Length(14),
-            Constraint::Fill(1),
-        ],
-    )
-    .column_spacing(1)
+    Table::new(info_rows, widths).column_spacing(1)
 }
 
 #[cfg(test)]
@@ -106,7 +115,7 @@ mod tests {
     /// with exit first - its exit key is Ctrl+C, not the device list's `q`.
     #[test]
     fn dashboard_bar_hints_the_settings_key_and_version() {
-        let rendered = render_line(dashboard_action_bar(), 80);
+        let rendered = render_line(dashboard_action_bar(true, true), 80);
         assert!(
             rendered.contains("[ctrl+c → exit]"),
             "rendered: {rendered:?}"
@@ -127,5 +136,31 @@ mod tests {
             !rendered.contains("[q →"),
             "the dashboard must not hint the device-list quit key: {rendered:?}"
         );
+    }
+
+    /// The chart-toggle hints name the action the key currently performs, and the
+    /// version stays at the right edge in both states.
+    #[test]
+    fn dashboard_toggle_hints_flip_with_chart_visibility() {
+        let shown = render_line(dashboard_action_bar(true, true), 80);
+        let hidden = render_line(dashboard_action_bar(false, false), 80);
+        assert!(
+            shown.contains("[b → hide BPM]") && shown.contains("[r → hide RR]"),
+            "visible charts are hinted to be hidden: {shown:?}"
+        );
+        assert!(
+            hidden.contains("[b → show BPM]") && hidden.contains("[r → show RR]"),
+            "hidden charts are hinted to be shown: {hidden:?}"
+        );
+        assert!(
+            !hidden.contains("hide"),
+            "no stale hide hint while the charts are hidden: {hidden:?}"
+        );
+        for rendered in [&shown, &hidden] {
+            assert!(
+                rendered.trim_end().ends_with(env!("CARGO_PKG_VERSION")),
+                "the version must stay right-aligned: {rendered:?}"
+            );
+        }
     }
 }
