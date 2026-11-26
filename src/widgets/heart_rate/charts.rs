@@ -4,7 +4,7 @@ use ratatui::{
     style::{Modifier, Style, Stylize},
     symbols,
     text::Line,
-    widgets::{Axis, Block, Borders, Chart, Clear, Dataset, GraphType, Paragraph, Wrap},
+    widgets::{Axis, Block, Borders, Chart, Clear, Dataset, GraphType, Padding, Paragraph, Wrap},
 };
 
 use ratatui_macros::{line, span};
@@ -22,8 +22,9 @@ pub enum ChartType {
 }
 
 fn legend_rect(width: u16, height: u16, graph_area: Rect) -> Rect {
+    // +2 border columns, +2 more for one blank cell of padding on each side.
     let popup_size = Rect {
-        width: width + 2,
+        width: width + 4,
         height: height + 2,
         ..Rect::default()
     };
@@ -54,7 +55,11 @@ fn bpm_rr_legend(chart_type: &ChartType, graph_area: Rect) -> (Paragraph<'_>, Re
     let legend_area = legend_rect(max_line_length as u16, text.len() as u16, graph_area);
 
     let legend_block = Paragraph::new(text)
-        .block(Block::default().borders(Borders::ALL))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .padding(Padding::horizontal(1)),
+        )
         .wrap(Wrap { trim: true });
     //f.render_widget(Clear, area);
     (legend_block, legend_area)
@@ -162,4 +167,48 @@ pub fn render_combined_chart(f: &mut Frame, area: Rect, app: &App, mut chart_typ
     let (legend, legend_area) = bpm_rr_legend(&chart_type, area);
     f.render_widget(Clear, legend_area);
     f.render_widget(legend, legend_area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::buffer::Buffer;
+    use ratatui::widgets::Widget;
+
+    /// The legend box keeps one blank cell between its border and the label text on
+    /// each horizontal side.
+    #[test]
+    fn legend_labels_keep_padding_from_the_border() {
+        let (legend, area) = bpm_rr_legend(&ChartType::Bpm, Rect::new(0, 0, 60, 20));
+        let mut buffer = Buffer::empty(area);
+        legend.render(area, &mut buffer);
+
+        assert_eq!(area.width, 7, "two border cells plus two padding cells around the 3-char label");
+        assert_eq!(buffer[(area.x, 2)].symbol(), "│", "left border");
+        assert_eq!(
+            buffer[(area.x + 1, 2)].symbol(),
+            " ",
+            "the cell between the border and the label stays blank"
+        );
+        assert_eq!(buffer[(area.x + 2, 2)].symbol(), "B", "the label starts one cell in");
+        assert_eq!(buffer[(area.x + 4, 2)].symbol(), "M", "the label ends before the padding");
+        assert_eq!(buffer[(area.x + 5, 2)].symbol(), " ", "right padding");
+        assert_eq!(buffer[(area.x + 6, 2)].symbol(), "│", "right border");
+    }
+
+    /// The combined legend sizes itself to the longer `(RR)` label and keeps the padding.
+    #[test]
+    fn combined_legend_keeps_padding_around_the_longer_label() {
+        let (legend, area) = bpm_rr_legend(&ChartType::Combined, Rect::new(0, 0, 60, 20));
+        let mut buffer = Buffer::empty(area);
+        legend.render(area, &mut buffer);
+
+        assert_eq!(area.width, 8, "four chars of label plus two border and two padding cells");
+        assert_eq!(buffer[(area.x + 1, 2)].symbol(), " ", "left padding on the BPM line");
+        assert_eq!(buffer[(area.x + 2, 2)].symbol(), "B", "the BPM label starts one cell in");
+        assert_eq!(buffer[(area.x + 1, 3)].symbol(), " ", "left padding on the RR line");
+        assert_eq!(buffer[(area.x + 2, 3)].symbol(), "(", "the (RR) label starts one cell in");
+        assert_eq!(buffer[(area.x + 6, 3)].symbol(), " ", "right padding");
+        assert_eq!(buffer[(area.x + 7, 3)].symbol(), "│", "right border");
+    }
 }
