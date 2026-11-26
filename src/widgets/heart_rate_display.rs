@@ -143,8 +143,16 @@ mod tests {
     #[test]
     fn quick_toggles_change_which_charts_are_drawn() {
         let mut app = dashboard_app("layout-toggles");
-        app.bpm_dataset = vec![(0.0, 70.0), (1.0, 72.0)];
-        app.rr_dataset = vec![(0.0, 0.9), (1.0, 0.95)];
+        app.bpm_dataset = vec![(0.0, 100.0), (1.0, 110.0)];
+        app.rr_dataset = vec![(0.0, 0.5), (1.0, 1.5)];
+        // Fixed tick values: a 3-digit BPM and a 1-decimal RR, so the combined label
+        // layout ("100  0.5 ") is observable in the rendered buffer.
+        app.chart_low_bpm = 100.0;
+        app.chart_high_bpm = 110.0;
+        app.chart_mid_bpm = 105.0;
+        app.chart_low_rr = 0.5;
+        app.chart_high_rr = 1.5;
+        app.chart_mid_rr = 1.0;
         app.settings.tui.chart_bpm_enabled = true;
         app.settings.tui.chart_rr_enabled = true;
         app.settings.tui.charts_combine = true;
@@ -152,16 +160,34 @@ mod tests {
         let content = dashboard_content(&app);
         assert!(content.contains("Histogram"), "the combined chart is drawn");
         assert!(
-            content.contains("(RR)"),
-            "the combined legend labels both series: {content:?}"
+            content.contains("100  0.5 "),
+            "combined ticks keep the 3-column BPM, the fixed gap and a blank before \
+             the axis, no brackets: {content:?}"
         );
 
+        app.toggle_bpm_chart();
+        let content = dashboard_content(&app);
+        assert!(content.contains("Histogram"), "the RR chart remains");
+        assert!(
+            content.contains(" 0.5 "),
+            "RR-only ticks keep a blank off the left border: {content:?}"
+        );
+        assert!(
+            !content.contains("100"),
+            "hiding BPM removes its tick values: {content:?}"
+        );
+
+        app.toggle_bpm_chart();
         app.toggle_rr_chart();
         let content = dashboard_content(&app);
         assert!(content.contains("Histogram"), "the BPM chart remains");
         assert!(
-            !content.contains("(RR)"),
-            "hiding RR removes the series and its legend entry: {content:?}"
+            content.contains(" 100 "),
+            "BPM-only ticks keep blanks at both edges: {content:?}"
+        );
+        assert!(
+            !content.contains("0.5"),
+            "hiding RR removes the series and its tick values: {content:?}"
         );
 
         app.toggle_bpm_chart();

@@ -40,14 +40,14 @@ fn bpm_rr_legend(chart_type: &ChartType, graph_area: Rect) -> (Paragraph<'_>, Re
         ChartType::Combined => {
             vec![
                 line![span!(theme::FG_CHART_BPM; "BPM")],
-                line![span!(theme::FG_CHART_RR; "(RR)")],
+                line![span!(theme::FG_CHART_RR; "RR")],
             ]
         }
         ChartType::Bpm => {
             vec![line![span!(theme::FG_CHART_BPM; "BPM")]]
         }
         ChartType::Rr => {
-            vec![line![span!(theme::FG_CHART_RR; "(RR)")]]
+            vec![line![span!(theme::FG_CHART_RR; "RR")]]
         }
     };
     let max_line_length = text.iter().map(Line::width).max().unwrap_or_default();
@@ -65,30 +65,37 @@ fn bpm_rr_legend(chart_type: &ChartType, graph_area: Rect) -> (Paragraph<'_>, Re
     (legend_block, legend_area)
 }
 
-fn styled_label(bpm: f64, rr: f64, chart_type: &ChartType, allow_space: bool) -> Line<'_> {
+/// One Y-axis tick label. Every mode keeps exactly one blank between the number and the
+/// block border on the left and one blank before the axis column on the right. The
+/// combined label has a constant total width: BPM starts at a fixed column with its
+/// natural digits and the gap absorbs width changes, so when the heart rate crosses 100
+/// the RR column never moves and nothing overlaps - the series are separated by color
+/// plus that gap, not by brackets.
+fn styled_label(bpm: f64, rr: f64, chart_type: &ChartType) -> Line<'_> {
     let bpm_label_style = (theme::FG_CHART_BPM_LABEL, Modifier::BOLD);
     let rr_label_style = (theme::FG_CHART_RR_LABEL, Modifier::BOLD);
-    let rr = format!("({rr:.1})");
-    // Not a fan of this, need to ask Ratatui peeps
-    let spaces = if allow_space && bpm <= 99.0 {
-        "  "
-    } else {
-        " "
-    };
 
     match chart_type {
         ChartType::Combined => {
+            let bpm = format!("{bpm}");
+            let rr = format!("{rr:.1}");
+            // Ten columns in total: blank + up to 3 BPM + gap + 3 RR + blank. The gap
+            // is two blanks for a three-digit rate and grows, never shrinks, for a
+            // shorter one.
+            let digits = bpm.chars().count() + rr.chars().count();
+            let gap = " ".repeat(8_usize.saturating_sub(digits).max(1));
             line![
+                " ",
                 span!(bpm_label_style; bpm),
-                spaces,
-                span!(rr_label_style; rr),
+                gap,
+                span!(rr_label_style; format!("{rr} ")),
             ]
         }
         ChartType::Bpm => {
-            line![span!(bpm_label_style; bpm)]
+            line![span!(bpm_label_style; format!(" {bpm:<3} "))]
         }
         ChartType::Rr => {
-            line![span!(rr_label_style; rr)]
+            line![span!(rr_label_style; format!(" {rr:.1} "))]
         }
     }
 }
@@ -109,7 +116,7 @@ pub fn render_combined_chart(f: &mut Frame, area: Rect, app: &App, mut chart_typ
     if (matches!(chart_type, ChartType::Combined)) || matches!(chart_type, ChartType::Rr) {
         datasets.push(
             Dataset::default()
-                .name("(RR)")
+                .name("RR")
                 .graph_type(GraphType::Line)
                 .marker(symbols::Marker::Dot)
                 .style(Style::default().fg(theme::FG_CHART_RR))
@@ -128,12 +135,10 @@ pub fn render_combined_chart(f: &mut Frame, area: Rect, app: &App, mut chart_typ
         );
     }
 
-    let allow_space = bpm_bounds[0] <= 99.0 && bpm_bounds[1] >= 100.0;
-
     let labels = vec![
-        styled_label(bpm_bounds[0], rr_bounds[0], &chart_type, allow_space),
-        styled_label(mid_bpm, mid_rr, &chart_type, allow_space),
-        styled_label(bpm_bounds[1], rr_bounds[1], &chart_type, allow_space),
+        styled_label(bpm_bounds[0], rr_bounds[0], &chart_type),
+        styled_label(mid_bpm, mid_rr, &chart_type),
+        styled_label(bpm_bounds[1], rr_bounds[1], &chart_type),
     ];
 
     let y_bounds = match chart_type {
@@ -196,19 +201,62 @@ mod tests {
         assert_eq!(buffer[(area.x + 6, 2)].symbol(), "│", "right border");
     }
 
-    /// The combined legend sizes itself to the longer `(RR)` label and keeps the padding.
+    /// The combined legend names both series without brackets, sizes itself to the
+    /// longer `BPM` label, and keeps the padding.
     #[test]
-    fn combined_legend_keeps_padding_around_the_longer_label() {
+    fn combined_legend_keeps_padding_around_both_labels() {
         let (legend, area) = bpm_rr_legend(&ChartType::Combined, Rect::new(0, 0, 60, 20));
         let mut buffer = Buffer::empty(area);
         legend.render(area, &mut buffer);
 
-        assert_eq!(area.width, 8, "four chars of label plus two border and two padding cells");
+        assert_eq!(area.width, 7, "three chars of label plus two border and two padding cells");
         assert_eq!(buffer[(area.x + 1, 2)].symbol(), " ", "left padding on the BPM line");
         assert_eq!(buffer[(area.x + 2, 2)].symbol(), "B", "the BPM label starts one cell in");
         assert_eq!(buffer[(area.x + 1, 3)].symbol(), " ", "left padding on the RR line");
-        assert_eq!(buffer[(area.x + 2, 3)].symbol(), "(", "the (RR) label starts one cell in");
-        assert_eq!(buffer[(area.x + 6, 3)].symbol(), " ", "right padding");
-        assert_eq!(buffer[(area.x + 7, 3)].symbol(), "│", "right border");
+        assert_eq!(buffer[(area.x + 2, 3)].symbol(), "R", "the RR label starts one cell in");
+        assert_eq!(buffer[(area.x + 3, 3)].symbol(), "R", "with no brackets around it");
+        assert_eq!(buffer[(area.x + 5, 3)].symbol(), " ", "right padding");
+        assert_eq!(buffer[(area.x + 6, 3)].symbol(), "│", "right border");
+    }
+
+    /// Tick label columns: exactly one blank at each horizontal edge in every mode,
+    /// and a constant total width in combined mode - a two-digit BPM keeps the single
+    /// leading blank and grows the gap instead, so the RR column never moves.
+    #[test]
+    fn tick_labels_hold_their_columns_with_single_edge_blanks() {
+        let spans = |line: Line| -> Vec<String> {
+            line.spans.iter().map(|s| s.content.as_ref().to_owned()).collect()
+        };
+
+        assert_eq!(
+            spans(styled_label(70.0, 0.5, &ChartType::Combined)),
+            vec![" ", "70", "   ", "0.5 "],
+            "a two-digit rate keeps the single leading blank and widens the gap"
+        );
+        assert_eq!(
+            spans(styled_label(100.0, 0.5, &ChartType::Combined)),
+            vec![" ", "100", "  ", "0.5 "],
+            "a three-digit rate gets the plain two-blank gap"
+        );
+        for bpm in [70.0, 100.0] {
+            assert_eq!(
+                spans(styled_label(bpm, 0.5, &ChartType::Combined))
+                    .iter()
+                    .flat_map(|s| s.chars())
+                    .count(),
+                10,
+                "the combined label width is constant across the 100 boundary: {bpm}"
+            );
+        }
+        assert_eq!(
+            spans(styled_label(70.0, 0.5, &ChartType::Bpm)),
+            vec![" 70  "],
+            "BPM-only keeps the single leading blank"
+        );
+        assert_eq!(
+            spans(styled_label(70.0, 0.5, &ChartType::Rr)),
+            vec![" 0.5 "],
+            "RR-only keeps one blank at each edge"
+        );
     }
 }
