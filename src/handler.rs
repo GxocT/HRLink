@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 
-use crate::app::{App, AppView, ErrorPopup, SubState};
+use crate::app::{App, ErrorPopup, SubState};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tui_input::backend::crossterm::EventHandler;
 
@@ -75,13 +75,14 @@ pub fn handle_key_events(app: &mut App, key_event: KeyEvent) {
             app.ble_scan_paused.store(!current_state, Ordering::SeqCst);
             debug!("(S) Pausing BLE scan");
         }
-        KeyCode::Char('o')
-            if app.is_idle_on_ble_selection()
-                || (app.view == AppView::HeartRateView
-                    && app.sub_state == SubState::None
-                    && app.error_message.is_none()) =>
-        {
+        KeyCode::Char('o') if app.is_idle_on_ble_selection() || app.is_on_dashboard() => {
             app.open_settings();
+        }
+        KeyCode::Char('b') if app.is_on_dashboard() => {
+            app.toggle_bpm_chart();
+        }
+        KeyCode::Char('r') if app.is_on_dashboard() => {
+            app.toggle_rr_chart();
         }
         KeyCode::Char('j') => {
             app.scroll_down();
@@ -97,6 +98,7 @@ pub fn handle_key_events(app: &mut App, key_event: KeyEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::AppView;
     use crate::args::TopLevelCmd;
     use tokio_util::sync::CancellationToken;
     use tui_input::Input;
@@ -246,6 +248,47 @@ mod tests {
         assert_eq!(app.sub_state, SubState::SettingsView);
         let draft = app.settings_draft.as_ref().expect("the draft survives");
         assert_eq!(draft.http_url, stored, "Esc discards the field edit");
+    }
+
+    /// Dashboard quick toggles: `b`/`r` flip chart visibility on the dashboard only -
+    /// they stay inert on the device list, over the settings screen, and under a popup.
+    #[test]
+    fn b_and_r_toggle_charts_on_the_dashboard_only() {
+        let mut app = idle_app("br-toggle");
+        let bpm_before = app.settings.tui.chart_bpm_enabled;
+        let rr_before = app.settings.tui.chart_rr_enabled;
+
+        handle_key_events(&mut app, key(KeyCode::Char('b')));
+        handle_key_events(&mut app, key(KeyCode::Char('r')));
+        assert_eq!(app.settings.tui.chart_bpm_enabled, bpm_before);
+        assert_eq!(app.settings.tui.chart_rr_enabled, rr_before);
+
+        app.view = AppView::HeartRateView;
+        handle_key_events(&mut app, key(KeyCode::Char('b')));
+        assert_ne!(app.settings.tui.chart_bpm_enabled, bpm_before, "`b` flips BPM");
+        handle_key_events(&mut app, key(KeyCode::Char('b')));
+        assert_eq!(app.settings.tui.chart_bpm_enabled, bpm_before, "`b` flips back");
+        handle_key_events(&mut app, key(KeyCode::Char('r')));
+        assert_ne!(app.settings.tui.chart_rr_enabled, rr_before, "`r` flips RR");
+
+        let bpm_now = app.settings.tui.chart_bpm_enabled;
+        let rr_now = app.settings.tui.chart_rr_enabled;
+
+        // Over the settings screen the toggles stay inert.
+        handle_key_events(&mut app, key(KeyCode::Char('o')));
+        assert_eq!(app.sub_state, SubState::SettingsView);
+        handle_key_events(&mut app, key(KeyCode::Char('b')));
+        handle_key_events(&mut app, key(KeyCode::Char('r')));
+        assert_eq!(app.settings.tui.chart_bpm_enabled, bpm_now);
+        assert_eq!(app.settings.tui.chart_rr_enabled, rr_now);
+        handle_key_events(&mut app, KeyEvent::from(KeyCode::Esc));
+
+        // Under a popup they stay inert too.
+        app.error_message = Some(ErrorPopup::UserMustDismiss("a popup".to_string()));
+        handle_key_events(&mut app, key(KeyCode::Char('b')));
+        handle_key_events(&mut app, key(KeyCode::Char('r')));
+        assert_eq!(app.settings.tui.chart_bpm_enabled, bpm_now);
+        assert_eq!(app.settings.tui.chart_rr_enabled, rr_now);
     }
 
     /// Ctrl+C still quits from anywhere, including the focused field.

@@ -21,7 +21,10 @@ pub struct Tui<B: Backend> {
     pub events: EventHandler,
 }
 
-impl<B: Backend> Tui<B> {
+impl<B: Backend> Tui<B>
+where
+    B::Error: 'static,
+{
     /// Constructs a new instance of [`Tui`].
     pub const fn new(terminal: Terminal<B>, events: EventHandler) -> Self {
         Self { terminal, events }

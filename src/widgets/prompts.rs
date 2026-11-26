@@ -1,12 +1,12 @@
 use num_enum::FromPrimitive;
 use ratatui::{
     Frame,
-    layout::{Alignment, Constraint, Direction, Layout},
+    layout::{Constraint, Direction, HorizontalAlignment, Layout},
     style::{Modifier, Style},
     text::{Line, Text},
     widgets::{Block, Borders, Clear, Paragraph, Row, Table, Wrap},
 };
-use ratatui_macros::{row, span};
+use ratatui_macros::span;
 
 use crate::{
     app::{App, ErrorPopup},
@@ -33,7 +33,11 @@ pub fn save_prompt() -> Table<'static> {
     // let normal_style
     let selected_style = Style::default().add_modifier(Modifier::REVERSED);
 
-    let rows: Vec<Row> = vec![row!["Yes"], row!["No"], row!["Never Ask Again"]];
+    let rows: Vec<Row> = vec![
+        Row::new(vec!["Yes"]),
+        Row::new(vec!["No"]),
+        Row::new(vec!["Never Ask Again"]),
+    ];
 
     Table::new(rows, [Constraint::Percentage(100)])
         .block(
@@ -41,7 +45,7 @@ pub fn save_prompt() -> Table<'static> {
                 .title("Autoconnect to this device?")
                 .borders(Borders::ALL),
         )
-        .highlight_style(selected_style)
+        .row_highlight_style(selected_style)
         .highlight_symbol(">> ")
 }
 
@@ -62,7 +66,7 @@ pub fn connecting_popup<'a>(
     }
 
     Paragraph::new(format!("Connecting to:\n{name}\n({device_mac})"))
-        .alignment(Alignment::Center)
+        .alignment(HorizontalAlignment::Center)
         .block(
             Block::default()
                 .borders(Borders::ALL)
@@ -120,13 +124,13 @@ pub fn render_error_popup(app: &App, f: &mut Frame) {
                 .split(inner_area);
 
             let first_paragraph = Paragraph::new(span!(message))
-                .alignment(Alignment::Center)
+                .alignment(HorizontalAlignment::Center)
                 .wrap(Wrap { trim: true });
 
             let lines: Vec<Line> = error_message.lines().map(Line::raw).collect();
             let details = Text::from(lines);
             let second_paragraph = Paragraph::new(details)
-                .alignment(Alignment::Left)
+                .alignment(HorizontalAlignment::Left)
                 .wrap(Wrap { trim: false });
 
             // Render the paragraphs
@@ -135,7 +139,7 @@ pub fn render_error_popup(app: &App, f: &mut Frame) {
         } else {
             // Standard message text rendering
             let error_paragraph = Paragraph::new(span!(message))
-                .alignment(Alignment::Center)
+                .alignment(HorizontalAlignment::Center)
                 .wrap(Wrap { trim: true });
 
             f.render_widget(error_paragraph, inner_area);

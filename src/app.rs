@@ -688,6 +688,26 @@ impl App {
             )
     }
 
+    /// True while the heart rate dashboard owns the screen, so its quick keys
+    /// (`b`/`r`, `o`) are live: no popup, no overlay, no settings screen on top.
+    pub fn is_on_dashboard(&self) -> bool {
+        self.error_message.is_none()
+            && self.view == AppView::HeartRateView
+            && self.sub_state == SubState::None
+    }
+
+    /// The dashboard's `b` quick toggle: show/hide the BPM chart for this run only.
+    /// Deliberately in-memory: it never writes the config file, the settings screen
+    /// stays the only place that persists the `[tui]` chart options.
+    pub const fn toggle_bpm_chart(&mut self) {
+        self.settings.tui.chart_bpm_enabled = !self.settings.tui.chart_bpm_enabled;
+    }
+
+    /// The dashboard's `r` quick toggle, the counterpart of [`Self::toggle_bpm_chart`].
+    pub const fn toggle_rr_chart(&mut self) {
+        self.settings.tui.chart_rr_enabled = !self.settings.tui.chart_rr_enabled;
+    }
+
     /// Opens the settings screen with a fresh draft, only from an idle screen (never
     /// over popups or other overlays).
     pub fn open_settings(&mut self) {
@@ -1386,6 +1406,52 @@ mod tests {
             http_handle_before,
             "a [tui] toggle must not restart the HTTP publisher"
         );
+    }
+
+    /// The dashboard quick toggles flip the in-memory chart switches but never write the
+    /// config file - contrast with the settings screen, which does persist.
+    #[test]
+    fn quick_chart_toggles_do_not_write_the_config_file() {
+        let path = temp_config_path("quick-toggle");
+        let args = TopLevelCmd {
+            config_override: Some(path.clone()),
+            config_required: false,
+            // Saving is allowed for this app: the quick toggles must still not write.
+            no_save: false,
+            skip_prompts: true,
+            subcommands: None,
+        };
+        let mut app = App::build(&args, Some(CancellationToken::new()));
+        assert_eq!(app.error_message, None);
+        std::fs::write(&path, "# untouched\n").expect("seed the config file");
+
+        let bpm_before = app.settings.tui.chart_bpm_enabled;
+        app.toggle_bpm_chart();
+        assert_ne!(app.settings.tui.chart_bpm_enabled, bpm_before, "bpm flips");
+        app.toggle_bpm_chart();
+        assert_eq!(app.settings.tui.chart_bpm_enabled, bpm_before, "bpm flips back");
+        let rr_before = app.settings.tui.chart_rr_enabled;
+        app.toggle_rr_chart();
+        assert_ne!(app.settings.tui.chart_rr_enabled, rr_before, "rr flips");
+
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("the file still exists"),
+            "# untouched\n",
+            "a quick toggle must not touch the config file"
+        );
+
+        // Contrast: the settings screen commits through the usual save rules.
+        app.open_settings();
+        app.settings_state.select(Some(3));
+        app.activate_settings_row();
+        assert_ne!(
+            std::fs::read_to_string(&path).expect("the file still exists"),
+            "# untouched\n",
+            "the settings screen does persist, proving the check above is not vacuous"
+        );
+
+        app.stop_http();
+        let _ = std::fs::remove_file(&path);
     }
 
     /// 3.6: apply rejects an invalid address, names the failing component inside the

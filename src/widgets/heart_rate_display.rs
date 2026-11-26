@@ -40,3 +40,186 @@ pub fn heart_rate_display(app: &App, frame: &mut Frame, area: Rect) {
         render_combined_chart(frame, shared_chart, app, ChartType::Rr);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::App;
+    use crate::args::TopLevelCmd;
+    use ratatui::{
+        Terminal,
+        backend::{Backend, ClearType, WindowSize},
+        layout::{Position, Size},
+    };
+    use tokio_util::sync::CancellationToken;
+
+    /// A backend that drops every draw command: the widgets render into the terminal's
+    /// buffers, and `CompletedFrame` hands the result back for inspection.
+    #[derive(Debug)]
+    struct NullBackend {
+        size: Size,
+    }
+
+    impl Backend for NullBackend {
+        type Error = std::convert::Infallible;
+        fn draw<'a, I>(&mut self, _content: I) -> Result<(), Self::Error>
+        where
+            I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
+        {
+            Ok(())
+        }
+        fn hide_cursor(&mut self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn show_cursor(&mut self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn get_cursor_position(&mut self) -> Result<Position, Self::Error> {
+            Ok(Position::new(0, 0))
+        }
+        fn set_cursor_position<P: Into<Position>>(&mut self, _position: P) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn clear(&mut self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn clear_region(&mut self, _clear_type: ClearType) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn size(&self) -> Result<Size, Self::Error> {
+            Ok(self.size)
+        }
+        fn window_size(&mut self) -> Result<WindowSize, Self::Error> {
+            Ok(WindowSize {
+                columns_rows: self.size,
+                pixels: Size::new(0, 0),
+            })
+        }
+        fn flush(&mut self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+    }
+
+    fn dashboard_app(name: &str) -> App {
+        let args = TopLevelCmd {
+            config_override: Some(
+                std::env::temp_dir().join(format!("hrlink-hrdisplay-test-{name}.toml")),
+            ),
+            config_required: false,
+            no_save: true,
+            skip_prompts: true,
+            subcommands: None,
+        };
+        let app = App::build(&args, Some(CancellationToken::new()));
+        assert_eq!(app.error_message, None);
+        app
+    }
+
+    fn dashboard_content(app: &App) -> String {
+        let backend = NullBackend {
+            size: Size::new(100, 30),
+        };
+        let mut terminal = Terminal::new(backend).expect("a null backend never errors");
+        let frame = terminal
+            .draw(|f| {
+                let area = f.area();
+                heart_rate_display(app, f, area);
+            })
+            .expect("rendering never fails on the null backend");
+        let buffer = frame.buffer;
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The dashboard layout re-derives from the chart switches every frame: the combined
+    /// chart collapses to one series when a quick toggle hides it, and hiding both leaves
+    /// just the status table.
+    #[test]
+    fn quick_toggles_change_which_charts_are_drawn() {
+        let mut app = dashboard_app("layout-toggles");
+        app.bpm_dataset = vec![(0.0, 100.0), (1.0, 110.0)];
+        app.rr_dataset = vec![(0.0, 0.5), (1.0, 1.5)];
+        // Fixed tick values: a 3-digit BPM and a 1-decimal RR, so the combined label
+        // layout ("100  0.5 ") is observable in the rendered buffer.
+        app.chart_low_bpm = 100.0;
+        app.chart_high_bpm = 110.0;
+        app.chart_mid_bpm = 105.0;
+        app.chart_low_rr = 0.5;
+        app.chart_high_rr = 1.5;
+        app.chart_mid_rr = 1.0;
+        app.settings.tui.chart_bpm_enabled = true;
+        app.settings.tui.chart_rr_enabled = true;
+        app.settings.tui.charts_combine = true;
+
+        let content = dashboard_content(&app);
+        assert!(content.contains("Histogram"), "the combined chart is drawn");
+        assert!(
+            content.contains("100  0.5 "),
+            "combined ticks keep the 3-column BPM, the fixed gap and a blank before \
+             the axis, no brackets: {content:?}"
+        );
+
+        app.toggle_bpm_chart();
+        let content = dashboard_content(&app);
+        assert!(content.contains("Histogram"), "the RR chart remains");
+        assert!(
+            content.contains(" 0.5 "),
+            "RR-only ticks keep a blank off the left border: {content:?}"
+        );
+        assert!(
+            !content.contains("100"),
+            "hiding BPM removes its tick values: {content:?}"
+        );
+
+        app.toggle_bpm_chart();
+        app.toggle_rr_chart();
+        let content = dashboard_content(&app);
+        assert!(content.contains("Histogram"), "the BPM chart remains");
+        assert!(
+            content.contains(" 100 "),
+            "BPM-only ticks keep blanks at both edges: {content:?}"
+        );
+        assert!(
+            !content.contains("0.5"),
+            "hiding RR removes the series and its tick values: {content:?}"
+        );
+
+        app.toggle_bpm_chart();
+        let content = dashboard_content(&app);
+        assert!(
+            !content.contains("Histogram"),
+            "both hidden: no chart area is drawn: {content:?}"
+        );
+        assert!(
+            content.contains("Most Recent Data"),
+            "the status table stays on screen"
+        );
+
+        // Split mode: two charts side by side, each reacting to its own key.
+        app.settings.tui.chart_bpm_enabled = true;
+        app.settings.tui.chart_rr_enabled = true;
+        app.settings.tui.charts_combine = false;
+        let content = dashboard_content(&app);
+        assert_eq!(
+            content.matches("Histogram").count(),
+            2,
+            "both split charts are drawn"
+        );
+
+        app.toggle_rr_chart();
+        let content = dashboard_content(&app);
+        assert_eq!(
+            content.matches("Histogram").count(),
+            1,
+            "hiding RR leaves a single split chart: {content:?}"
+        );
+
+        app.stop_http();
+    }
+}
