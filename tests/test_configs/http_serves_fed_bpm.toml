@@ -1,0 +1,20 @@
+# Slow dummy band 86..=88 (one BPM every 5 s): the file logger and the HTTP publisher
+# see the same broadcast, so their values can be cross-checked while one value is held.
+# The RR interval goes to its own file, so the bpm file holds only the BPM.
+[http]
+enabled = true
+url = "127.0.0.1:61162/bpm"
+
+[misc]
+log_level = "info"
+write_bpm_to_file = true
+write_rr_to_file = true
+bpm_file_path = "tests/output/http_fed_bpm"
+rr_file_path = "tests/output/http_fed_rr"
+
+[dummy]
+enabled = true
+low_bpm = 86
+high_bpm = 88
+bpm_speed = 0.2
+loops_before_dc = 0

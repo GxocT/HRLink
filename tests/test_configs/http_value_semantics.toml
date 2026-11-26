@@ -1,0 +1,18 @@
+# Slow dummy band 86..=88: file logging stays off to show the published value does not
+# come from a file. The exact 0 and disconnect semantics live in `src/http/mod.rs`'s unit tests.
+[http]
+enabled = true
+url = "127.0.0.1:61164/bpm"
+
+[misc]
+log_level = "info"
+write_bpm_to_file = false
+write_rr_to_file = false
+bpm_file_path = "tests/output/http_value_semantics_bpm"
+
+[dummy]
+enabled = true
+low_bpm = 86
+high_bpm = 88
+bpm_speed = 0.2
+loops_before_dc = 0

@@ -1,0 +1,1576 @@
+use chrono::{DateTime, Local};
+use ratatui::widgets::TableState;
+use std::collections::VecDeque;
+use std::num::Wrapping;
+use std::path::PathBuf;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::sync::{
+    broadcast::{self, Receiver as BReceiver, Sender as BSender},
+    mpsc::{self, Receiver, Sender},
+};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
+use tracing::{debug, error, info};
+use tui_input::Input;
+
+use crate::args::{SubCommands, TopLevelCmd};
+use crate::broadcast;
+use crate::errors::AppError;
+use crate::heart_rate::ble::HEART_RATE_SERVICE_UUID;
+use crate::heart_rate::dummy::dummy_thread;
+use crate::http::http_publish_thread;
+use crate::settings::{HttpUrlParts, Settings};
+use crate::ui::table_state_scroll;
+use crate::widgets::prompts::SavePromptChoice;
+use crate::{
+    heart_rate::HeartRateStatus,
+    heart_rate::ble::start_notification_thread,
+    logging::file_logging_thread,
+    scan::{bluetooth_event_thread, get_characteristics},
+    structs::{Characteristic, DeviceInfo},
+    widgets::heart_rate_display::{
+        CHART_BPM_MAX_ELEMENTS, CHART_BPM_VERT_MARGIN, CHART_RR_MAX_ELEMENTS, CHART_RR_VERT_MARGIN,
+    },
+};
+
+// DeviceUpdate is already large (it carries the same allow), so AppRx inherits the size difference
+#[allow(clippy::large_enum_variant)]
+pub enum AppRx {
+    DeviceUpdate(DeviceUpdate),
+    AppUpdate(AppUpdate),
+}
+
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug)]
+pub enum DeviceUpdate {
+    ConnectedEvent(String),
+    DisconnectedEvent(String),
+    DeviceInfo(DeviceInfo),
+    Characteristics(Vec<Characteristic>),
+    Error(ErrorPopup),
+}
+
+#[derive(Debug, Clone)]
+pub enum AppUpdate {
+    HeartRateStatus(HeartRateStatus),
+    /// The publisher bound successfully: the canonical URL a consumer can poll.
+    HttpReady(String),
+    /// A replacement publisher could not bind: the app restores the previous address.
+    HttpBindFailed {
+        failed: String,
+        previous: String,
+    },
+    Error(ErrorPopup),
+}
+
+impl From<HeartRateStatus> for AppUpdate {
+    fn from(hr: HeartRateStatus) -> Self {
+        Self::HeartRateStatus(hr)
+    }
+}
+
+impl From<ErrorPopup> for AppUpdate {
+    fn from(error: ErrorPopup) -> Self {
+        Self::Error(error)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum AppView {
+    BleDeviceSelection,
+    HeartRateView,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]
+pub enum SubState {
+    #[default]
+    None,
+    ConnectingForCharacteristics,
+    CharacteristicView,
+    SaveDevicePrompt,
+    ConnectingForHeartRate,
+    /// The settings list is open; screen keys navigate it.
+    SettingsView,
+    /// A settings text field has focus; keys go to the field.
+    SettingsEdit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ErrorPopup {
+    Intermittent(String),
+    UserMustDismiss(String),
+    Fatal(String),
+    FatalDetailed(String, String),
+}
+
+impl ErrorPopup {
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn detailed(message: &str, error: AppError) -> Self {
+        Self::FatalDetailed(message.to_owned(), error.to_string())
+    }
+    // pub fn detailed_str(message: &str, error: &str) -> Self {
+    //     Self::FatalDetailed(message.to_owned(), error.to_owned())
+    // }
+}
+
+/// The settings the settings screen offers for editing, as an editable copy of the live
+/// ones. `[misc]`, `[ble]` and `[dummy]` are deliberately absent: they need actor
+/// restarts this change does not provide.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsDraft {
+    pub http_enabled: bool,
+    pub http_url: String,
+    pub session_stats_use_12hr: bool,
+    pub chart_bpm_enabled: bool,
+    pub chart_rr_enabled: bool,
+    pub charts_combine: bool,
+    pub chart_rr_clamp_high: bool,
+    pub chart_rr_clamp_low: bool,
+    pub chart_rr_max: f64,
+}
+
+/// Editable row indices within the settings list.
+pub const SETTINGS_ROW_HTTP_ENABLED: usize = 0;
+pub const SETTINGS_ROW_HTTP_URL: usize = 1;
+/// Rows 2..=7 are the `[tui]` toggles; row 8 is `tui.chart_rr_max`.
+pub const SETTINGS_ROWS: usize = 9;
+
+pub struct App {
+    // Devices as found by the BLE thread
+    pub ble_rx: Receiver<DeviceUpdate>,
+    pub ble_tx: Sender<DeviceUpdate>,
+    // A Sender that can be used to trigger the BLE thread to restart it's objects from other threads
+    ble_restart_tx: Option<Sender<()>>,
+    // (Usually) Status updates from the heart rate monitor
+    // Can also be errors from other actors
+    pub broadcast_rx: BReceiver<AppUpdate>,
+    pub broadcast_tx: BSender<AppUpdate>,
+    pub error_message: Option<ErrorPopup>,
+    pub ble_scan_paused: Arc<AtomicBool>,
+    pub view: AppView,
+    pub sub_state: SubState,
+    pub table_state: TableState,
+    pub prompt_state: TableState,
+    pub should_save_ble_device: bool,
+    pub allow_modifying_config: bool,
+    // devices with the heart rate service
+    // UI references this using table_state as the index
+    pub discovered_devices: Vec<DeviceInfo>,
+    pub quick_connect_ui: bool,
+    pub characteristic_scroll: usize,
+    pub selected_characteristics: Vec<Characteristic>,
+    // True from pressing the inspect key until that inspection's characteristics arrive,
+    // which is what tells the overlay "still loading" from "nothing relevant found".
+    pub inspection_in_progress: bool,
+    pub frame_count: Wrapping<usize>,
+    pub settings: Settings,
+    pub heart_rate_status: HeartRateStatus,
+    pub cancel_app: CancellationToken,
+    pub cancel_actors: CancellationToken,
+    pub ble_thread_handle: Option<JoinHandle<()>>,
+    pub hr_thread_handle: Option<JoinHandle<()>>,
+    pub file_logging_handle: Option<JoinHandle<()>>,
+    pub dummy_thread_handle: Option<JoinHandle<()>>,
+    pub http_thread_handle: Option<JoinHandle<()>>,
+    // Per-actor cancellation so the HTTP publisher can be stopped and re-spawned at
+    // runtime when the published address changes.
+    http_cancel: Option<CancellationToken>,
+    // Raw histories
+    pub heart_rate_history: VecDeque<f64>,
+    pub rr_history: VecDeque<f64>,
+    // Used for the graphs in the heart rate view
+    pub bpm_dataset: Vec<(f64, f64)>,
+    pub rr_dataset: Vec<(f64, f64)>,
+    pub session_high_bpm: (f64, DateTime<Local>),
+    pub session_low_bpm: (f64, DateTime<Local>),
+    // Usually same as session but can have a margin applied
+    pub chart_high_bpm: f64,
+    pub chart_mid_bpm: f64,
+    pub chart_low_bpm: f64,
+    pub chart_high_rr: f64,
+    pub chart_mid_rr: f64,
+    pub chart_low_rr: f64,
+    ignore_margins_for_vhs: bool,
+    pub http_url: Option<String>,
+    pub config_path: PathBuf,
+    // Editable copy of the settings slice the settings screen offers; present while
+    // SubState is SettingsView/SettingsEdit, discarded when the screen closes.
+    pub settings_draft: Option<SettingsDraft>,
+    // Row cursor within the settings list.
+    pub settings_state: TableState,
+    // Buffer for the settings text field while SubState is SettingsEdit.
+    pub settings_input: Input,
+    // Last apply-validation failure, shown inside the settings overlay.
+    pub settings_error: Option<String>,
+}
+
+impl App {
+    pub fn build(arg_config: &TopLevelCmd, parent_token: Option<CancellationToken>) -> Self {
+        let (ble_tx, ble_rx) = mpsc::channel(50);
+        let (broadcast_tx, broadcast_rx) = broadcast::channel::<AppUpdate>(50);
+
+        let mut error_message = None;
+
+        let exe_path = std::env::current_exe().expect("Failed to get executable path");
+
+        let config_path = arg_config.config_override.clone().unwrap_or_else(|| {
+            let config_name = exe_path.with_extension("toml");
+            let config_name = config_name
+                .file_name()
+                .expect("Failed to build config name");
+            PathBuf::from(config_name)
+        });
+
+        let mut table_state = TableState::default();
+        let mut prompt_state = TableState::default();
+        table_state.select(Some(0));
+        prompt_state.select(Some(0));
+
+        let cancel_app = parent_token.unwrap_or_default();
+        let cancel_actors = cancel_app.child_token();
+
+        let allow_modifying_config = !arg_config.no_save;
+        let settings = match Settings::load(config_path.clone(), arg_config.config_required) {
+            Ok(settings) => settings,
+            Err(e) => {
+                error!("Failed to load settings: {}", e);
+                error_message = Some(ErrorPopup::detailed(
+                    "Failed to load settings! Please fix file or delete to regenerate.",
+                    e,
+                ));
+                Settings::default()
+            }
+        };
+        Self {
+            ble_tx,
+            ble_rx,
+            ble_restart_tx: None,
+            broadcast_rx,
+            broadcast_tx,
+            ble_scan_paused: Arc::new(AtomicBool::default()),
+            view: AppView::BleDeviceSelection,
+            sub_state: SubState::None,
+            table_state,
+            prompt_state,
+            should_save_ble_device: false,
+            allow_modifying_config,
+            discovered_devices: Vec::new(),
+            quick_connect_ui: false,
+            characteristic_scroll: 0,
+            selected_characteristics: Vec::new(),
+            inspection_in_progress: false,
+            frame_count: Wrapping::default(),
+            error_message,
+            settings,
+            heart_rate_status: HeartRateStatus::default(),
+            heart_rate_history: VecDeque::with_capacity(CHART_BPM_MAX_ELEMENTS),
+            rr_history: VecDeque::with_capacity(CHART_RR_MAX_ELEMENTS),
+            bpm_dataset: Vec::with_capacity(CHART_BPM_MAX_ELEMENTS),
+            rr_dataset: Vec::with_capacity(CHART_RR_MAX_ELEMENTS),
+            cancel_app,
+            cancel_actors,
+            ble_thread_handle: None,
+            hr_thread_handle: None,
+            file_logging_handle: None,
+            dummy_thread_handle: None,
+            http_thread_handle: None,
+            http_cancel: None,
+            session_high_bpm: (0.0, Local::now()),
+            session_low_bpm: (0.0, Local::now()),
+            chart_high_bpm: 0.0,
+            chart_low_bpm: 0.0,
+            chart_mid_bpm: 0.0,
+            chart_high_rr: 0.0,
+            chart_low_rr: 0.0,
+            chart_mid_rr: 0.0,
+            ignore_margins_for_vhs: false,
+            http_url: None,
+            config_path,
+            settings_draft: None,
+            settings_state: TableState::default(),
+            settings_input: Input::default(),
+            settings_error: None,
+        }
+    }
+
+    pub fn init(&mut self, arg_config: &TopLevelCmd) {
+        // Return early if error is present
+        if let Some(error) = self.error_message.take() {
+            self.handle_error_update(error);
+            return;
+        }
+        // Or if initial config save failed
+        if !self.try_save_settings() {
+            return;
+        }
+        self.start_logging_threads();
+        self.start_http_thread(None);
+        // HR source selection
+        if let Some(subcommands) = arg_config.subcommands.as_ref() {
+            match subcommands {
+                SubCommands::Ble(_) => self.start_bluetooth_event_thread(),
+                SubCommands::Dummy(dummy) => {
+                    self.ignore_margins_for_vhs = dummy.vhs;
+                    self.start_dummy_thread(dummy.speed, dummy.vhs);
+                }
+            }
+            return;
+        }
+
+        if self.settings.dummy.enabled {
+            self.start_dummy_thread(None, false);
+        } else {
+            self.start_bluetooth_event_thread();
+        }
+    }
+
+    // Had to break this apart into two functions, since the parent
+    // tokio::select could cancel any concurrent handling if a terminal event came in
+    pub async fn app_receivers(&mut self) -> AppRx {
+        tokio::select! {
+            // Check for updates from BLE Thread
+            Some(new_device_info) = self.ble_rx.recv() => {
+                // debug!("ble: {new_device_info:?}");
+                AppRx::DeviceUpdate(new_device_info)
+            }
+            // HR Notification Updates
+            Ok(hr_data) = self.broadcast_rx.recv() => {
+                // debug!("broadcast: {hr_data:?}");
+                AppRx::AppUpdate(hr_data)
+            }
+        }
+    }
+
+    pub fn app_handlers(&mut self, data: AppRx) {
+        match data {
+            AppRx::DeviceUpdate(new_device_info) => self.device_info_callback(new_device_info),
+            AppRx::AppUpdate(hr_data) => {
+                match hr_data {
+                    AppUpdate::HeartRateStatus(data) => {
+                        if data.heart_rate_bpm > 0 || !data.rr_intervals.is_empty() {
+                            // Assume we have proper data now
+                            self.view = AppView::HeartRateView;
+                            if self.sub_state == SubState::ConnectingForHeartRate {
+                                self.sub_state = SubState::None;
+                            }
+                            // Dismiss intermittent errors if we just got a notification packet
+                            if let Some(ErrorPopup::Intermittent(_)) = self.error_message {
+                                self.error_message = None;
+                            }
+                            self.append_to_history(&data);
+                        }
+                        self.heart_rate_status = data;
+                    }
+                    AppUpdate::Error(error) => self.handle_error_update(error),
+                    AppUpdate::HttpReady(url) => {
+                        self.http_url = Some(url);
+                    }
+                    AppUpdate::HttpBindFailed { failed, previous } => {
+                        error!("HTTP re-bind to {failed} failed, restoring {previous}");
+                        // The new address never took effect: restore the stored value,
+                        // re-spawn the previous publisher, and tell the user.
+                        self.settings.http.url = previous;
+                        self.try_save_settings();
+                        self.start_http_thread(None);
+                        self.handle_error_update(ErrorPopup::UserMustDismiss(format!(
+                            "Could not listen on {failed}.\nPublishing stays at http://{}",
+                            self.settings.http.url
+                        )));
+                    }
+                }
+            }
+        }
+    }
+
+    // TODO Proper actor/handle structures for threads
+    // This is a bit much
+    pub fn start_bluetooth_event_thread(&mut self) {
+        let pause_signal_clone = Arc::clone(&self.ble_scan_paused);
+        let app_tx_clone = self.ble_tx.clone();
+        let shutdown_requested_clone = self.cancel_actors.clone();
+        let (restart_tx, restart_rx) = mpsc::channel(1);
+        self.ble_restart_tx = Some(restart_tx);
+        debug!("Spawning Bluetooth CentralEvent thread");
+        self.ble_thread_handle = Some(tokio::spawn(async move {
+            bluetooth_event_thread(
+                app_tx_clone,
+                restart_rx,
+                pause_signal_clone,
+                shutdown_requested_clone,
+            )
+            .await
+        }));
+    }
+
+    pub fn connect_for_characteristics(&mut self) {
+        let Some(selected_device) = self.get_selected_device() else {
+            return;
+        };
+
+        debug!("(C) Pausing BLE scan");
+        self.ble_scan_paused.store(true, Ordering::SeqCst);
+
+        let device = selected_device.clone();
+        let app_tx_clone = self.ble_tx.clone();
+
+        debug!("Spawning characteristics thread");
+        self.inspection_in_progress = true;
+        // Drop the previous inspection's rows, so the overlay can say it is still loading
+        // instead of showing a stale list.
+        self.selected_characteristics = Vec::new();
+        self.characteristic_scroll = 0;
+        self.sub_state = SubState::ConnectingForCharacteristics;
+        // TODO make this not another thread maybe
+        tokio::spawn(async move { get_characteristics(app_tx_clone, device).await });
+    }
+
+    pub fn connect_for_hr(&mut self, quick_connect_device: Option<&DeviceInfo>) {
+        if self.hr_thread_handle.is_some() {
+            debug!("Not spawning extra notification thread");
+            return;
+        }
+        let selected_device = if let Some(device) = quick_connect_device {
+            device
+        } else {
+            if self.discovered_devices.is_empty() {
+                return;
+            }
+            // Let's check if we're okay asking to saving this device
+            if !self.settings.ble.never_ask_to_save
+                && self.allow_modifying_config
+                && self.sub_state != SubState::SaveDevicePrompt
+                // Skip the prompt if we know the device
+                && !self.is_device_saved(None)
+            {
+                debug!("Asking to save device");
+                self.prompt_state.select(Some(0));
+                self.sub_state = SubState::SaveDevicePrompt;
+                return;
+            }
+
+            let selected_index = self.table_state.selected().unwrap_or(0);
+            self.discovered_devices
+                .get(selected_index)
+                .expect("Chosen device missing")
+        };
+
+        debug!("(HR) Pausing BLE scan");
+        self.ble_scan_paused.store(true, Ordering::SeqCst);
+        self.sub_state = SubState::ConnectingForHeartRate;
+
+        let device = selected_device.clone();
+        let hr_tx_clone = self.broadcast_tx.clone();
+        let restart_tx_clone = self.ble_restart_tx.clone().expect("BLE Restart TX missing");
+        let shutdown_requested_clone = self.cancel_actors.clone();
+        let ble_packet_timeout = self.settings.ble.packet_timeout_secs;
+        let ble_packet_timeout = if ble_packet_timeout == 0 {
+            Duration::from_secs(30)
+        } else {
+            Duration::from_secs(self.settings.ble.packet_timeout_secs.into())
+        };
+        // Not leaving as Duration as it's being used to check an abs difference
+        let rr_ignore_after_empty = self.settings.ble.rr_ignore_after_empty as usize;
+        debug!("Spawning notification thread, AppView: {:?}", self.view);
+        self.hr_thread_handle = Some(tokio::spawn(async move {
+            start_notification_thread(
+                hr_tx_clone,
+                restart_tx_clone,
+                device,
+                rr_ignore_after_empty,
+                ble_packet_timeout,
+                shutdown_requested_clone,
+            )
+            .await
+        }));
+    }
+
+    fn is_device_saved(&self, given_device: Option<&DeviceInfo>) -> bool {
+        if self.settings.ble.saved_name.is_empty() && self.settings.ble.saved_address.is_empty() {
+            return false;
+        }
+
+        let device = given_device.unwrap_or_else(|| self.get_selected_device().unwrap());
+
+        device.name == self.settings.ble.saved_name
+            || device.address == self.settings.ble.saved_address
+    }
+
+    pub fn start_logging_threads(&mut self) {
+        let file_logging_enabled =
+            self.settings.misc.write_bpm_to_file || self.settings.misc.write_rr_to_file;
+        if file_logging_enabled {
+            let misc_settings_clone = self.settings.misc.clone();
+            let shutdown_requested_clone = self.cancel_actors.clone();
+            let broadcast_rx = self.broadcast_tx.subscribe();
+            let broadcast_tx = self.broadcast_tx.clone();
+
+            debug!("Spawning Data Logging thread");
+            self.file_logging_handle = Some(tokio::spawn(async move {
+                file_logging_thread(
+                    broadcast_rx,
+                    broadcast_tx,
+                    misc_settings_clone,
+                    shutdown_requested_clone,
+                )
+                .await
+            }));
+        }
+    }
+
+    pub fn start_dummy_thread(&mut self, seconds_override: Option<f32>, vhs_prefill: bool) {
+        let broadcast_tx = self.broadcast_tx.clone();
+        let shutdown_requested_clone = self.cancel_actors.clone();
+        let dummy_settings_clone = self.settings.dummy.clone();
+        debug!("Spawning Dummy thread");
+        self.view = AppView::HeartRateView;
+        self.chart_high_rr = self.settings.tui.chart_rr_max;
+        self.dummy_thread_handle = Some(tokio::spawn(async move {
+            dummy_thread(
+                broadcast_tx,
+                dummy_settings_clone,
+                seconds_override,
+                vhs_prefill,
+                shutdown_requested_clone,
+            )
+            .await
+        }));
+    }
+
+    pub fn start_http_thread(&mut self, previous_url: Option<String>) {
+        self.stop_http();
+        if !self.settings.http.enabled {
+            return;
+        }
+        let broadcast_tx = self.broadcast_tx.clone();
+        let cancel = self.cancel_actors.child_token();
+        self.http_cancel = Some(cancel.clone());
+        let http_settings_clone = self.settings.http.clone();
+        debug!("Spawning HTTP publisher thread");
+        self.http_thread_handle = Some(tokio::spawn(async move {
+            http_publish_thread(broadcast_tx, http_settings_clone, previous_url, cancel).await;
+        }));
+    }
+
+    /// Stops the HTTP publisher (if running) and clears the published URL. The per-actor
+    /// token lets other actors keep running untouched.
+    pub fn stop_http(&mut self) {
+        if let Some(token) = self.http_cancel.take() {
+            token.cancel();
+        }
+        self.http_thread_handle = None;
+        self.http_url = None;
+    }
+
+    /// Re-spawns the HTTP publisher for an applied settings change, telling the new actor
+    /// the address to fall back to if its bind fails.
+    pub fn restart_http(&mut self, previous_url: String) {
+        self.start_http_thread(Some(previous_url));
+    }
+
+    pub async fn join_threads(&mut self) {
+        let duration = Duration::from_secs(3);
+        info!("Sending shutdown signal to threads!");
+        self.cancel_app.cancel();
+
+        if let Some(handle) = self.ble_thread_handle.take() {
+            debug!("Joining BLE thread");
+            if let Err(err) = timeout(duration, handle).await {
+                error!("Failed to join BLE thread: {:?}", err);
+            }
+        }
+
+        if let Some(handle) = self.hr_thread_handle.take() {
+            debug!("Joining HR thread");
+            if let Err(err) = timeout(duration, handle).await {
+                error!("Failed to join HR thread: {:?}", err);
+            }
+        }
+
+        if let Some(handle) = self.file_logging_handle.take() {
+            debug!("Joining File Logging thread");
+            if let Err(err) = timeout(duration, handle).await {
+                error!("Failed to join File Logging thread: {:?}", err);
+            }
+        }
+
+        if let Some(handle) = self.dummy_thread_handle.take() {
+            debug!("Joining Dummy thread");
+            if let Err(err) = timeout(duration, handle).await {
+                error!("Failed to join Dummy thread: {:?}", err);
+            }
+        }
+
+        if let Some(handle) = self.http_thread_handle.take() {
+            debug!("Joining HTTP publisher thread");
+            if let Err(err) = timeout(duration, handle).await {
+                error!("Failed to join HTTP publisher thread: {:?}", err);
+            }
+        }
+    }
+
+    /// Wrapper for `save_settings` that handles errors and returns just a success bool
+    pub fn try_save_settings(&mut self) -> bool {
+        if let Err(e) = self.save_settings() {
+            error!("Couldn't save settings! {}", e);
+            self.handle_error_update(ErrorPopup::detailed("Couldn't save settings!", e));
+
+            false
+        } else {
+            true
+        }
+    }
+
+    fn save_settings(&self) -> Result<(), AppError> {
+        if self.allow_modifying_config
+        // && !self.cancel_actors.is_cancelled()
+        {
+            self.settings.save(&self.config_path)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn try_save_device(&mut self, given_device: Option<&DeviceInfo>) {
+        if self.should_save_ble_device && self.allow_modifying_config
+        // && !self.cancel_actors.is_cancelled()
+        {
+            let device = given_device.unwrap_or_else(|| self.get_selected_device().unwrap());
+
+            let new_id = device.get_id();
+            let new_name = device.name.clone();
+
+            if new_id.is_empty() || new_name.is_empty() {
+                return;
+            }
+
+            let damaged = self.settings.ble.saved_address != new_id
+                || self.settings.ble.saved_name != new_name;
+
+            // TODO See if I can find a way to get "Unknown" programatically,
+            // not a fan of hardcoding it (and it's "" in the ::default())
+            // Maybe do a .new() and supply a None?
+            if damaged && new_name != "Unknown" {
+                self.settings.ble.saved_address.clone_from(&new_id);
+                self.settings.ble.saved_name.clone_from(&new_name);
+                info!("Updating saved device! Name: {} MAC: {}", new_name, new_id);
+                self.try_save_settings();
+            }
+        }
+    }
+
+    pub fn get_selected_device(&self) -> Option<&DeviceInfo> {
+        self.table_state
+            .selected()
+            .and_then(|selected_index| self.discovered_devices.get(selected_index))
+    }
+
+    pub fn is_idle_on_ble_selection(&self) -> bool {
+        self.error_message.is_none()
+            && self.view == AppView::BleDeviceSelection
+            && self.sub_state == SubState::None
+    }
+
+    /// The settings screen opens from either screen — the device list or, after a quick
+    /// connect, the heart rate dashboard — as long as nothing else owns the screen.
+    pub fn can_open_settings(&self) -> bool {
+        self.error_message.is_none()
+            && self.sub_state == SubState::None
+            && matches!(
+                self.view,
+                AppView::BleDeviceSelection | AppView::HeartRateView
+            )
+    }
+
+    /// Opens the settings screen with a fresh draft, only from an idle screen (never
+    /// over popups or other overlays).
+    pub fn open_settings(&mut self) {
+        if !self.can_open_settings() {
+            return;
+        }
+        let tui = &self.settings.tui;
+        self.settings_draft = Some(SettingsDraft {
+            http_enabled: self.settings.http.enabled,
+            http_url: self.settings.http.url.clone(),
+            session_stats_use_12hr: tui.session_stats_use_12hr,
+            chart_bpm_enabled: tui.chart_bpm_enabled,
+            chart_rr_enabled: tui.chart_rr_enabled,
+            charts_combine: tui.charts_combine,
+            chart_rr_clamp_high: tui.chart_rr_clamp_high,
+            chart_rr_clamp_low: tui.chart_rr_clamp_low,
+            chart_rr_max: tui.chart_rr_max,
+        });
+        self.settings_state.select(Some(0));
+        self.settings_error = None;
+        self.sub_state = SubState::SettingsView;
+    }
+
+    /// Closes the settings screen, discarding any un-applied draft.
+    pub fn close_settings(&mut self) {
+        self.settings_draft = None;
+        self.settings_error = None;
+        self.sub_state = SubState::None;
+    }
+
+    /// Activates the selected settings row: toggles flip and commit immediately,
+    /// text rows open the field for editing.
+    pub fn activate_settings_row(&mut self) {
+        if self.settings_draft.is_none() {
+            return;
+        }
+        let row = self.settings_state.selected().unwrap_or(0);
+        let toggled = match row {
+            SETTINGS_ROW_HTTP_ENABLED | 2..=7 => true,
+            SETTINGS_ROW_HTTP_URL | 8 => {
+                let draft = self.settings_draft.as_ref().expect("checked above");
+                let value = if row == SETTINGS_ROW_HTTP_URL {
+                    draft.http_url.clone()
+                } else {
+                    draft.chart_rr_max.to_string()
+                };
+                self.settings_input = Input::new(value);
+                self.settings_error = None;
+                self.sub_state = SubState::SettingsEdit;
+                return;
+            }
+            _ => false,
+        };
+        if !toggled {
+            return;
+        }
+        if let Some(draft) = self.settings_draft.as_mut() {
+            match row {
+                SETTINGS_ROW_HTTP_ENABLED => draft.http_enabled = !draft.http_enabled,
+                2 => draft.session_stats_use_12hr = !draft.session_stats_use_12hr,
+                3 => draft.chart_bpm_enabled = !draft.chart_bpm_enabled,
+                4 => draft.chart_rr_enabled = !draft.chart_rr_enabled,
+                5 => draft.charts_combine = !draft.charts_combine,
+                6 => draft.chart_rr_clamp_high = !draft.chart_rr_clamp_high,
+                7 => draft.chart_rr_clamp_low = !draft.chart_rr_clamp_low,
+                _ => {}
+            }
+        }
+        self.commit_settings_draft();
+    }
+
+    /// Abandons the active text field: the draft keeps its previous value.
+    pub fn cancel_settings_field(&mut self) {
+        self.settings_error = None;
+        self.sub_state = SubState::SettingsView;
+    }
+
+    /// Applies the active text field into the draft, then commits the draft when the value
+    /// parses. A parse failure keeps the field editable with the error shown.
+    pub fn apply_settings_field(&mut self) {
+        let row = self.settings_state.selected().unwrap_or(0);
+        let value = self.settings_input.value().trim().to_owned();
+
+        let new_value: Result<String, String> = if row == SETTINGS_ROW_HTTP_URL {
+            HttpUrlParts::parse_field(&value)
+                .map(|parts| parts.stored())
+                .map_err(|err| err.to_string())
+        } else {
+            value
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite() && *value > 0.0)
+                .map(|value| value.to_string())
+                .ok_or_else(|| "expected a number greater than 0".to_string())
+        };
+
+        let new_value = match new_value {
+            Ok(value) => value,
+            Err(message) => {
+                error!("Settings apply rejected {value:?}: {message}");
+                self.settings_error = Some(message);
+                return;
+            }
+        };
+
+        if let Some(draft) = self.settings_draft.as_mut() {
+            if row == SETTINGS_ROW_HTTP_URL {
+                draft.http_url = new_value;
+            } else if let Ok(parsed) = new_value.parse::<f64>() {
+                draft.chart_rr_max = parsed;
+            }
+        }
+        self.settings_error = None;
+        self.commit_settings_draft();
+    }
+
+    /// Commits the draft into the live settings: persist through the usual save rules and
+    /// restart the HTTP publisher when its address changed. `[tui]` values take effect on
+    /// the next frame; nothing else is restarted.
+    pub fn commit_settings_draft(&mut self) {
+        let Some(draft) = self.settings_draft.clone() else {
+            self.sub_state = SubState::SettingsView;
+            return;
+        };
+        let previous_http_url = self.settings.http.url.clone();
+        let http_changed =
+            draft.http_enabled != self.settings.http.enabled || draft.http_url != previous_http_url;
+
+        self.settings.http.enabled = draft.http_enabled;
+        self.settings.http.url = draft.http_url;
+        let tui = &mut self.settings.tui;
+        tui.session_stats_use_12hr = draft.session_stats_use_12hr;
+        tui.chart_bpm_enabled = draft.chart_bpm_enabled;
+        tui.chart_rr_enabled = draft.chart_rr_enabled;
+        tui.charts_combine = draft.charts_combine;
+        tui.chart_rr_clamp_high = draft.chart_rr_clamp_high;
+        tui.chart_rr_clamp_low = draft.chart_rr_clamp_low;
+        tui.chart_rr_max = draft.chart_rr_max;
+
+        self.try_save_settings();
+        if http_changed {
+            self.restart_http(previous_http_url);
+        }
+        self.sub_state = SubState::SettingsView;
+    }
+
+    fn datasets_empty(&self) -> bool {
+        self.heart_rate_history.is_empty() && self.rr_history.is_empty()
+    }
+
+    fn update_session_stats(&mut self, new_bpm: f64, new_rr: Option<&Duration>) {
+        if self.session_low_bpm.0 == 0.0 || self.session_high_bpm.0 == 0.0 {
+            let margin = if self.ignore_margins_for_vhs {
+                0.0
+            } else {
+                CHART_BPM_VERT_MARGIN
+            };
+            self.chart_low_bpm = new_bpm - margin;
+            self.chart_high_bpm = new_bpm + margin;
+            self.session_low_bpm = (new_bpm, Local::now());
+            self.session_high_bpm = (new_bpm, Local::now());
+        } else if new_bpm > self.session_high_bpm.0 {
+            self.session_high_bpm = (new_bpm, Local::now());
+        } else if new_bpm < self.session_low_bpm.0 {
+            self.session_low_bpm = (new_bpm, Local::now());
+        }
+        self.chart_high_bpm = self.chart_high_bpm.max(new_bpm);
+        self.chart_low_bpm = self.chart_low_bpm.min(new_bpm);
+        self.chart_mid_bpm = f64::midpoint(self.chart_low_bpm, self.chart_high_bpm).ceil();
+
+        if let Some(rr) = new_rr {
+            let rr_secs = rr.as_secs_f64();
+            let rr_max = self.settings.tui.chart_rr_max;
+            if self.chart_high_rr == 0.0 {
+                self.chart_low_rr = (rr_secs - CHART_RR_VERT_MARGIN).max(rr_secs);
+                self.chart_high_rr = (rr_secs + CHART_RR_VERT_MARGIN).min(rr_max);
+            }
+            if self.settings.tui.chart_rr_clamp_high && !self.settings.dummy.enabled {
+                self.chart_high_rr = *self
+                    .rr_history
+                    .iter()
+                    .reduce(|a, b| if a > b { a } else { b })
+                    .unwrap_or(&0.0);
+            } else {
+                self.chart_high_rr = self.chart_high_rr.max(rr_secs);
+            }
+            if self.settings.tui.chart_rr_clamp_low {
+                self.chart_high_rr = *self
+                    .rr_history
+                    .iter()
+                    .reduce(|a, b| if a < b { a } else { b })
+                    .unwrap_or(&0.0);
+            } else {
+                self.chart_low_rr = self.chart_low_rr.min(rr_secs);
+            }
+
+            self.chart_mid_rr = f64::midpoint(self.chart_low_rr, self.chart_high_rr);
+        }
+    }
+
+    fn update_chart_data(&mut self) {
+        let bpm_enabled = self.settings.tui.chart_bpm_enabled;
+        let rr_enabled = self.settings.tui.chart_rr_enabled;
+        let combine = self.settings.tui.charts_combine;
+        if rr_enabled {
+            self.rr_dataset = self
+                .rr_history
+                .iter()
+                .rev()
+                .enumerate()
+                .map(|(i, &x)| {
+                    if bpm_enabled && combine {
+                        let normalized = x
+                            .algebraic_sub(self.chart_low_rr)
+                            .algebraic_div(self.chart_high_rr.algebraic_sub(self.chart_low_rr));
+                        let scaled = normalized
+                            .algebraic_mul(self.chart_high_bpm.algebraic_sub(self.chart_low_bpm))
+                            .algebraic_add(self.chart_low_bpm);
+                        (i as f64, scaled)
+                    } else {
+                        (i as f64, x)
+                    }
+                })
+                .collect();
+        }
+
+        if bpm_enabled {
+            self.bpm_dataset = self
+                .heart_rate_history
+                .iter()
+                .rev()
+                .enumerate()
+                .map(|(i, &x)| (i as f64, x))
+                .collect();
+        }
+    }
+
+    pub fn append_to_history(&mut self, hr_data: &HeartRateStatus) {
+        let bpm = f64::from(hr_data.heart_rate_bpm);
+        let rr_max = self.settings.tui.chart_rr_max;
+        if bpm > 0.0 {
+            self.update_session_stats(bpm, hr_data.rr_intervals.last());
+
+            self.heart_rate_history.push_back(bpm);
+            if self.heart_rate_history.len() > CHART_BPM_MAX_ELEMENTS {
+                self.heart_rate_history.pop_front();
+            }
+            for rr in &hr_data.rr_intervals {
+                if rr.as_secs_f64() > rr_max {
+                    continue;
+                }
+                self.rr_history.push_back(rr.as_secs_f64());
+                if self.rr_history.len() > CHART_RR_MAX_ELEMENTS {
+                    self.rr_history.pop_front();
+                }
+            }
+
+            self.update_chart_data();
+        }
+    }
+
+    pub fn handle_error_update(&mut self, error: ErrorPopup) {
+        // Never override a fatal error popup
+        if let Some(ErrorPopup::Fatal(_) | ErrorPopup::FatalDetailed(_, _)) = self.error_message {
+            return;
+        }
+        match error {
+            ErrorPopup::Fatal(_) | ErrorPopup::FatalDetailed(_, _) => {
+                self.error_message = Some(error);
+                // Tell actors to stop, but let user close UI
+                self.cancel_actors.cancel();
+                // Just for the UI, "stop" the scan
+                self.ble_scan_paused.store(true, Ordering::SeqCst);
+            }
+
+            ErrorPopup::UserMustDismiss(_) => self.error_message = Some(error),
+
+            // Don't let an intermittent error override a "UserMustDismiss" error
+            ErrorPopup::Intermittent(_) => match self.error_message {
+                Some(ErrorPopup::UserMustDismiss(_)) => {}
+                _ => self.error_message = Some(error),
+            },
+        }
+    }
+
+    /// Terminal interval tick
+    pub fn term_tick(&mut self) {
+        self.frame_count += Wrapping(1);
+    }
+
+    pub fn scroll_up(&mut self) {
+        match self.sub_state {
+            SubState::CharacteristicView => {
+                self.characteristic_scroll = self.characteristic_scroll.saturating_sub(1);
+            }
+            SubState::SaveDevicePrompt => {
+                table_state_scroll(true, &mut self.prompt_state, 3);
+            }
+            SubState::SettingsView => {
+                table_state_scroll(true, &mut self.settings_state, SETTINGS_ROWS);
+            }
+            _ => {}
+        }
+        match self.view {
+            AppView::BleDeviceSelection if self.is_idle_on_ble_selection() => {
+                table_state_scroll(true, &mut self.table_state, self.discovered_devices.len());
+            }
+            _ => {}
+        }
+    }
+    pub fn scroll_down(&mut self) {
+        match self.sub_state {
+            SubState::CharacteristicView => {
+                self.characteristic_scroll = self.characteristic_scroll.wrapping_add(1);
+            }
+            SubState::SaveDevicePrompt => {
+                table_state_scroll(false, &mut self.prompt_state, 3);
+            }
+            SubState::SettingsView => {
+                table_state_scroll(false, &mut self.settings_state, SETTINGS_ROWS);
+            }
+            _ => {}
+        }
+        match self.view {
+            AppView::BleDeviceSelection if self.is_idle_on_ble_selection() => {
+                table_state_scroll(false, &mut self.table_state, self.discovered_devices.len());
+            }
+            _ => {}
+        }
+    }
+    pub fn enter_pressed(&mut self) {
+        // Dismiss error message if present
+        if self.error_message.is_some() {
+            match self.error_message.as_ref().unwrap() {
+                ErrorPopup::UserMustDismiss(_) | ErrorPopup::Intermittent(_) => {
+                    self.error_message = None;
+                }
+                ErrorPopup::Fatal(_) | ErrorPopup::FatalDetailed(_, _) => {
+                    self.cancel_app.cancel();
+                }
+            }
+            // Skip other checks if we dismissed an error.
+            return;
+        }
+
+        match self.sub_state {
+            SubState::CharacteristicView => {
+                self.sub_state = SubState::None;
+                return;
+            }
+            SubState::SettingsView => {
+                self.activate_settings_row();
+                return;
+            }
+            SubState::SaveDevicePrompt => {
+                let chosen_option = self.prompt_state.selected().unwrap_or(0);
+                match SavePromptChoice::from(chosen_option as u8) {
+                    SavePromptChoice::Yes => {
+                        self.should_save_ble_device = true;
+                        self.try_save_settings();
+                    }
+                    SavePromptChoice::No => {}
+                    SavePromptChoice::Never => {
+                        self.settings.ble.never_ask_to_save = true;
+                        self.try_save_settings();
+                    }
+                }
+                debug!(
+                    "Connecting from save prompt | Chosen option: {}",
+                    chosen_option
+                );
+                self.connect_for_hr(None);
+                return;
+            }
+            _ => {}
+        }
+        match self.view {
+            AppView::BleDeviceSelection => {
+                // app_state changed by method
+                debug!("Connecting from main menu");
+                self.connect_for_hr(None);
+            }
+            AppView::HeartRateView => {}
+        }
+    }
+
+    /// Callback to handle new/updated devices found by the BLE scan thread
+    pub fn device_info_callback(&mut self, new_device_info: DeviceUpdate) {
+        match new_device_info {
+            DeviceUpdate::DeviceInfo(device) => {
+                // If the device is already in the list, update it
+                if let Some(existing_device) = self
+                    .discovered_devices
+                    .iter_mut()
+                    .find(|d| d.id == device.id)
+                {
+                    *existing_device = device.clone();
+                    //self.discovered_devices[existing_device_index] = device.clone();
+                } else {
+                    // If the device is not in the list, add it
+                    // but only if it has the heart rate service
+                    // (We don't use the ScanFilter from btleplug to allow quicker connection to saved devices,
+                    // and since it reports only "Unknown" names for some reason)
+                    // TODO: Raise issue about it
+                    if device.services.contains(&HEART_RATE_SERVICE_UUID) {
+                        self.discovered_devices.push(device.clone());
+                    }
+                    // This filter used to be in scan.rs, but doing it here
+                    // lets us connect to saved devices without checking their services (i.e. quicker)
+                }
+
+                // If the device is saved, connect to it
+                if self.is_device_saved(Some(&device)) && self.is_idle_on_ble_selection() {
+                    self.quick_connect_ui = true;
+                    // I'm going to assume that if we find a set saved device,
+                    // they're always going to want to update the value in case Name/MAC changes,
+                    // even if they're weird and have set `never_ask_to_save` to true
+                    self.should_save_ble_device = true;
+                    // Adding device to UI list so other parts of the app that check the selected device
+                    // get the expected result
+                    if !self.discovered_devices.iter().any(|d| d.id == device.id) {
+                        self.discovered_devices.push(device.clone());
+                    }
+                    self.table_state.select(
+                        self.discovered_devices
+                            .iter()
+                            .position(|d| d.id == device.id),
+                    );
+                    self.try_save_device(Some(&device));
+                    debug!("Connecting to saved device, AppView: {:?}", self.view);
+                    // app_state changed by method
+                    self.connect_for_hr(Some(&device));
+                } else {
+                    self.try_save_device(None);
+                }
+            }
+            DeviceUpdate::Characteristics(characteristics) => {
+                self.inspection_in_progress = false;
+                self.selected_characteristics = characteristics;
+                self.sub_state = SubState::CharacteristicView
+            }
+            DeviceUpdate::Error(error) => {
+                error!("BLE Thread Error: {:?}", error);
+                if self.view == AppView::HeartRateView && self.datasets_empty() {
+                    // Ignoring the intermittent ones when we're in the inbetween state
+                } else {
+                    // Don't override a fatal error
+                    if !matches!(self.error_message, Some(ErrorPopup::Fatal(_))) {
+                        self.error_message = Some(error);
+                    }
+                }
+                if self.view == AppView::HeartRateView
+                    || self.sub_state == SubState::ConnectingForHeartRate
+                {
+                    broadcast!(
+                        self.broadcast_tx,
+                        HeartRateStatus::default(),
+                        "Failed to send 0BPM on BLE Error"
+                    );
+                }
+                if self.inspection_in_progress {
+                    // The inspection is over, even though it failed. Staying in the overlay would
+                    // leave it on "loading" forever, and the inspect key only works when idle.
+                    self.sub_state = SubState::None;
+                    self.selected_characteristics = Vec::new();
+                    // Inspecting paused the scan, so put the device list back to work.
+                    self.ble_scan_paused.store(false, Ordering::SeqCst);
+                }
+                self.inspection_in_progress = false;
+            }
+            DeviceUpdate::ConnectedEvent(id) => {
+                if self.sub_state == SubState::ConnectingForCharacteristics {
+                    self.sub_state = SubState::CharacteristicView;
+                } else {
+                    // If it wasn't for characteristics, it's probably for HR
+                    self.view = AppView::HeartRateView;
+                }
+
+                if self.view == AppView::HeartRateView {
+                    if id == self.get_selected_device().unwrap().id {
+                        info!("Connected to device {:?}, stopping BLE scan", id);
+                        self.ble_scan_paused.store(true, Ordering::SeqCst);
+                    }
+                    self.try_save_device(None);
+                }
+            }
+            DeviceUpdate::DisconnectedEvent(disconnected_id) => {
+                self.error_message = Some(ErrorPopup::Intermittent(
+                    "Disconnected from device!".to_string(),
+                ));
+                if (self.view == AppView::HeartRateView || self.is_idle_on_ble_selection())
+                    && disconnected_id == self.get_selected_device().unwrap().id
+                {
+                    info!(
+                        "Disconnected from device {:?}, resuming BLE scan",
+                        disconnected_id
+                    );
+                    broadcast!(
+                        self.broadcast_tx,
+                        HeartRateStatus::default(),
+                        "Failed to send 0BPM on BLE DC"
+                    );
+                    self.ble_scan_paused.store(false, Ordering::SeqCst);
+                }
+            }
+        }
+
+        if self.table_state.selected().is_none() {
+            self.table_state.select(Some(0));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_config_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("hrlink-app-test-{name}.toml"))
+    }
+
+    /// An `App` on the device-selection screen, with no threads started and no terminal,
+    /// so only the state machine is under test.
+    fn build_test_app(name: &str) -> App {
+        let args = TopLevelCmd {
+            config_override: Some(temp_config_path(name)),
+            config_required: false,
+            no_save: true,
+            skip_prompts: true,
+            subcommands: None,
+        };
+        let app = App::build(&args, Some(CancellationToken::new()));
+        assert_eq!(
+            app.error_message, None,
+            "the test config should load cleanly"
+        );
+        app
+    }
+
+    fn app_with_one_device(name: &str) -> App {
+        let mut app = build_test_app(name);
+        app.discovered_devices = vec![DeviceInfo {
+            id: "test-device".to_string(),
+            name: "Test Sensor".to_string(),
+            ..DeviceInfo::default()
+        }];
+        app.table_state.select(Some(0));
+        app
+    }
+
+    #[test]
+    fn failed_inspection_leaves_the_loading_state() {
+        let mut app = app_with_one_device("inspect-error");
+        // What pressing the inspect key does before the failure comes back.
+        app.sub_state = SubState::ConnectingForCharacteristics;
+        app.inspection_in_progress = true;
+        app.ble_scan_paused.store(true, Ordering::SeqCst);
+
+        app.device_info_callback(DeviceUpdate::Error(ErrorPopup::Intermittent(
+            "Service discovery error: host is not running".to_string(),
+        )));
+
+        assert!(
+            !app.cancel_app.is_cancelled(),
+            "a failed inspection must not exit the app"
+        );
+        assert!(
+            matches!(app.error_message, Some(ErrorPopup::Intermittent(_))),
+            "the inspection failure must be reported to the user"
+        );
+        assert_eq!(app.sub_state, SubState::None);
+        assert!(!app.inspection_in_progress);
+        assert!(app.selected_characteristics.is_empty());
+        assert!(
+            !app.ble_scan_paused.load(Ordering::SeqCst),
+            "the device list must keep scanning after a failed inspection"
+        );
+
+        // Dismissing the popup lands back on the device list, where inspecting or
+        // connecting to the same device is possible again.
+        app.enter_pressed();
+        assert!(app.error_message.is_none());
+        assert!(app.is_idle_on_ble_selection());
+    }
+
+    #[test]
+    fn finished_inspection_without_matches_is_not_loading() {
+        let mut app = app_with_one_device("inspect-empty");
+        app.sub_state = SubState::ConnectingForCharacteristics;
+        app.inspection_in_progress = true;
+
+        app.device_info_callback(DeviceUpdate::Characteristics(Vec::new()));
+
+        assert!(
+            !app.inspection_in_progress,
+            "an empty result is a finished inspection, not a loading one"
+        );
+        assert_eq!(app.sub_state, SubState::CharacteristicView);
+        assert!(app.selected_characteristics.is_empty());
+    }
+
+    /// The device vanished between scanning and inspecting, which is the same code path the
+    /// inspect key takes, without needing a Bluetooth adapter.
+    #[tokio::test]
+    async fn inspecting_an_unreachable_device_reports_and_resets() {
+        let mut app = app_with_one_device("inspect-unreachable");
+
+        app.connect_for_characteristics();
+        assert!(app.inspection_in_progress);
+        assert_eq!(app.sub_state, SubState::ConnectingForCharacteristics);
+        assert!(app.selected_characteristics.is_empty());
+        assert!(
+            app.ble_scan_paused.load(Ordering::SeqCst),
+            "inspecting pauses the scan so the list stops moving while connected"
+        );
+
+        let update = tokio::time::timeout(Duration::from_secs(10), app.ble_rx.recv())
+            .await
+            .expect("the inspection should report back")
+            .expect("the inspection should send an update");
+        app.device_info_callback(update);
+
+        assert!(
+            matches!(app.error_message, Some(ErrorPopup::Fatal(_))),
+            "the unreachable device should be reported, not left on \"loading\""
+        );
+        assert_eq!(app.sub_state, SubState::None);
+        assert!(!app.inspection_in_progress);
+        assert!(
+            !app.ble_scan_paused.load(Ordering::SeqCst),
+            "a failed inspection must not leave the device list paused"
+        );
+    }
+
+    /// 3.2: opening initializes the draft from the live settings, closing discards it,
+    /// and the open state passes the idle gate so no other hotkey fires underneath.
+    #[test]
+    fn settings_open_from_idle_with_a_fresh_draft_and_close_discards_it() {
+        let mut app = build_test_app("settings-open");
+        let committed_url = app.settings.http.url.clone();
+
+        app.open_settings();
+        assert_eq!(app.sub_state, SubState::SettingsView);
+        let draft = app.settings_draft.as_ref().expect("opening builds a draft");
+        assert_eq!(draft.http_url, committed_url);
+        assert_eq!(draft.http_enabled, app.settings.http.enabled);
+        assert_eq!(draft.chart_rr_max, app.settings.tui.chart_rr_max);
+
+        // A row is edited but the screen closes without applying: nothing was committed.
+        app.settings_state.select(Some(SETTINGS_ROW_HTTP_URL));
+        app.activate_settings_row();
+        assert_eq!(app.sub_state, SubState::SettingsEdit);
+        app.settings_input = Input::new("10.1.2.3:7000/new".to_string());
+        app.close_settings();
+
+        assert_eq!(app.sub_state, SubState::None);
+        assert!(app.settings_draft.is_none(), "closing discards the draft");
+        assert_eq!(app.settings.http.url, committed_url);
+    }
+
+    /// The screen opens only from the idle device selection state: never over a popup.
+    #[test]
+    fn settings_do_not_open_over_a_popup() {
+        let mut app = build_test_app("settings-over-popup");
+        app.error_message = Some(ErrorPopup::UserMustDismiss("a popup".to_string()));
+
+        app.open_settings();
+
+        assert_eq!(app.sub_state, SubState::None);
+        assert!(app.settings_draft.is_none());
+    }
+
+    /// 3.2/3.4: activating a toggle row flips it in place and commits the draft without
+    /// touching the HTTP actor.
+    #[test]
+    fn settings_toggle_rows_flip_in_place_and_commit() {
+        let mut app = build_test_app("settings-toggle");
+        let http_handle_before = app.http_thread_handle.is_none();
+
+        app.open_settings();
+        app.settings_state.select(Some(3));
+        app.activate_settings_row();
+
+        let draft = app.settings_draft.as_ref().expect("the screen stays open");
+        assert!(
+            !app.settings.tui.chart_bpm_enabled,
+            "activating the row flips the committed toggle (the default is on)"
+        );
+        assert!(
+            !draft.chart_bpm_enabled,
+            "the draft mirrors the committed toggle"
+        );
+        assert_eq!(app.sub_state, SubState::SettingsView);
+        assert_eq!(
+            app.http_thread_handle.is_none(),
+            http_handle_before,
+            "a [tui] toggle must not restart the HTTP publisher"
+        );
+    }
+
+    /// 3.6: apply rejects an invalid address, names the failing component inside the
+    /// overlay, and keeps the field editable with the draft intact.
+    #[test]
+    fn settings_apply_rejects_a_bad_url_and_keeps_the_field_editable() {
+        let mut app = build_test_app("settings-apply-bad");
+        app.open_settings();
+        app.settings_state.select(Some(SETTINGS_ROW_HTTP_URL));
+        app.activate_settings_row();
+
+        app.settings_input = Input::new("https://127.0.0.1:62151/bpm".to_string());
+        app.apply_settings_field();
+
+        assert_eq!(
+            app.sub_state,
+            SubState::SettingsEdit,
+            "a rejected apply keeps the field editable"
+        );
+        let error = app
+            .settings_error
+            .as_ref()
+            .expect("the failure is shown inline");
+        assert!(
+            error.contains("https"),
+            "the error names the scheme: {error}"
+        );
+        let draft = app.settings_draft.as_ref().expect("the draft survives");
+        assert_eq!(
+            draft.http_url, app.settings.http.url,
+            "the draft keeps the previous value"
+        );
+    }
+
+    /// 3.6: apply accepts a browser-pasted address, canonicalizes the stored value, and
+    /// commits it into the live settings.
+    #[tokio::test]
+    async fn settings_apply_accepts_a_pasted_url_and_canonicalizes_it() {
+        let mut app = build_test_app("settings-apply-paste");
+        app.open_settings();
+        app.settings_state.select(Some(SETTINGS_ROW_HTTP_URL));
+        app.activate_settings_row();
+
+        app.settings_input = Input::new("http://127.0.0.1:63001/game".to_string());
+        app.apply_settings_field();
+
+        assert_eq!(app.sub_state, SubState::SettingsView);
+        assert!(app.settings_error.is_none());
+        assert_eq!(app.settings.http.url, "127.0.0.1:63001/game");
+        let draft = app.settings_draft.as_ref().expect("the screen stays open");
+        assert_eq!(draft.http_url, "127.0.0.1:63001/game");
+        app.stop_http();
+    }
+
+    /// 3.6: the number row applies a fresh `chart_rr_max` and rejects non-numbers.
+    #[test]
+    fn settings_apply_validates_the_number_field() {
+        let mut app = build_test_app("settings-apply-number");
+        app.open_settings();
+        app.settings_state.select(Some(8));
+        app.activate_settings_row();
+
+        app.settings_input = Input::new("nope".to_string());
+        app.apply_settings_field();
+        assert_eq!(app.sub_state, SubState::SettingsEdit);
+        assert!(app.settings_error.is_some());
+        assert_eq!(app.settings.tui.chart_rr_max, 2.0, "the default survives");
+
+        app.settings_input = Input::new("1.5".to_string());
+        app.apply_settings_field();
+        assert_eq!(app.sub_state, SubState::SettingsView);
+        assert_eq!(app.settings.tui.chart_rr_max, 1.5);
+    }
+
+    /// 2.2: the publisher reports the canonical URL and the title takes it as-is.
+    #[test]
+    fn http_ready_sets_the_canonical_url_for_the_title() {
+        let mut app = build_test_app("settings-http-ready");
+
+        app.app_handlers(AppRx::AppUpdate(AppUpdate::HttpReady(
+            "http://127.0.0.1:63002/game".to_string(),
+        )));
+
+        assert_eq!(app.http_url.as_deref(), Some("http://127.0.0.1:63002/game"));
+    }
+
+    /// 2.4: a failed re-bind restores the previous stored address and shows a dismissible
+    /// popup naming both addresses; the app keeps running.
+    #[tokio::test]
+    async fn http_bind_failure_restores_the_previous_address() {
+        let mut app = build_test_app("settings-http-restore");
+        let previous = app.settings.http.url.clone();
+
+        app.app_handlers(AppRx::AppUpdate(AppUpdate::HttpBindFailed {
+            failed: "http://127.0.0.1:63999/taken".to_string(),
+            previous: previous.clone(),
+        }));
+
+        assert_eq!(
+            app.settings.http.url, previous,
+            "the stored value is restored"
+        );
+        match &app.error_message {
+            Some(ErrorPopup::UserMustDismiss(message)) => {
+                assert!(
+                    message.contains("63999"),
+                    "the popup names the failure: {message}"
+                );
+                assert!(
+                    message.contains(&previous),
+                    "the popup names the fallback: {message}"
+                );
+            }
+            other => panic!("expected a dismissible popup, got {other:?}"),
+        }
+        assert!(
+            !app.cancel_app.is_cancelled(),
+            "a failed re-bind must not exit the app"
+        );
+        app.stop_http();
+    }
+
+    /// 2.3: toggling `http.enabled` off stops the publisher and clears the URL, and on
+    /// spawns it again; the other actors are untouched.
+    #[tokio::test]
+    async fn toggling_http_enabled_stops_and_respawns_the_publisher() {
+        let mut app = build_test_app("settings-http-toggle");
+        app.start_http_thread(None);
+        assert!(app.http_thread_handle.is_some());
+
+        app.open_settings();
+        app.settings_state.select(Some(SETTINGS_ROW_HTTP_ENABLED));
+        app.activate_settings_row();
+
+        assert!(!app.settings.http.enabled);
+        assert!(
+            app.http_thread_handle.is_none(),
+            "toggling off stops the publisher"
+        );
+        assert!(app.http_url.is_none());
+
+        app.activate_settings_row();
+        assert!(app.settings.http.enabled);
+        assert!(
+            app.http_thread_handle.is_some(),
+            "toggling on spawns the publisher again"
+        );
+        app.stop_http();
+    }
+
+    /// 3.7: committed `[tui]` toggles change the chart data from the next reading on,
+    /// with no actor respawn.
+    #[test]
+    fn committed_chart_toggles_take_effect_without_respawning() {
+        let mut app = build_test_app("settings-chart-toggle");
+        app.open_settings();
+        app.settings_state.select(Some(4));
+        app.activate_settings_row();
+        assert!(
+            !app.settings.tui.chart_rr_enabled,
+            "the default is on, so activating turns it off"
+        );
+
+        app.append_to_history(&HeartRateStatus {
+            heart_rate_bpm: 120,
+            rr_intervals: vec![std::time::Duration::from_millis(500)],
+            ..HeartRateStatus::default()
+        });
+
+        assert_eq!(app.rr_history.len(), 1);
+        assert!(
+            app.rr_dataset.is_empty(),
+            "the disabled RR chart does not fill its dataset"
+        );
+
+        app.activate_settings_row();
+        assert!(app.settings.tui.chart_rr_enabled);
+        app.append_to_history(&HeartRateStatus {
+            heart_rate_bpm: 121,
+            rr_intervals: vec![std::time::Duration::from_millis(490)],
+            ..HeartRateStatus::default()
+        });
+        assert!(
+            !app.rr_dataset.is_empty(),
+            "the re-enabled RR chart fills its dataset from the next reading"
+        );
+    }
+}

@@ -1,0 +1,19 @@
+# Slow dummy band 86..=88 (one BPM every 5 s) with both output files enabled, so the bpm file
+# and the RR file can be read side by side while the HTTP endpoint is polled.
+[http]
+enabled = true
+url = "127.0.0.1:61167/bpm"
+
+[misc]
+log_level = "info"
+write_bpm_to_file = true
+write_rr_to_file = true
+bpm_file_path = "tests/output/http_rr_file_bpm"
+rr_file_path = "tests/output/http_rr_file_rr"
+
+[dummy]
+enabled = true
+low_bpm = 86
+high_bpm = 88
+bpm_speed = 0.2
+loops_before_dc = 0

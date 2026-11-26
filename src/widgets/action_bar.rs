@@ -1,0 +1,131 @@
+use ratatui::{
+    layout::{Alignment, Constraint},
+    style::Style,
+    text::Line,
+    widgets::{Cell, Row, Table},
+};
+
+use crate::widgets::theme;
+
+pub const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
+
+/// Creates a table with information about potential actions.
+/// Every column is exactly as wide as the text it shows and columns sit one space
+/// apart, so the spacing never shifts with the hint wording.
+pub fn action_bar(
+    scan_paused: bool,
+    is_loading_characteristics: bool,
+    frame_count: usize,
+) -> Table<'static> {
+    let index_slow = (frame_count / 2) % SPINNER.len();
+    let index = frame_count % SPINNER.len();
+    let hints = vec![
+        "[q → exit]".to_string(),
+        "[up/down → navigate]".to_string(),
+        "[enter → open/close]".to_string(),
+        if scan_paused {
+            "[s → start scan]".to_string()
+        } else {
+            format!("[s → stop scan {}]", SPINNER[index_slow])
+        },
+        if is_loading_characteristics {
+            format!("[c → connecting... {}]", SPINNER[index])
+        } else {
+            "[c → characteristics]".to_string()
+        },
+        "[o → settings]".to_string(),
+    ];
+    let mut widths: Vec<Constraint> = hints
+        .iter()
+        .map(|hint| Constraint::Length(hint.chars().count() as u16))
+        .collect();
+    widths.push(Constraint::Fill(1));
+    let mut cells: Vec<Cell> = hints.into_iter().map(Cell::from).collect();
+    cells.push(Cell::from(
+        Line::from(env!("CARGO_PKG_VERSION")).alignment(Alignment::Right),
+    ));
+    let info_rows = vec![Row::new(cells).style(Style::default().fg(theme::FG_MUTED))];
+
+    Table::new(info_rows, widths).column_spacing(1)
+}
+
+/// The bottom hint row of the heart rate dashboard: the keys that actually work there
+/// (`q`/`s`/`c` belong to the device list, not this screen) plus the version, which
+/// keeps its place at the right edge because these hints always leave room for it.
+pub fn dashboard_action_bar() -> Table<'static> {
+    let info_rows = vec![
+        Row::new(vec![
+            Cell::from("[ctrl+c → exit]"),
+            Cell::from("[o → settings]"),
+            Cell::from(Line::from(env!("CARGO_PKG_VERSION")).alignment(Alignment::Right)),
+        ])
+        .style(Style::default().fg(theme::FG_MUTED)),
+    ];
+
+    Table::new(
+        info_rows,
+        [
+            Constraint::Length(15),
+            Constraint::Length(14),
+            Constraint::Fill(1),
+        ],
+    )
+    .column_spacing(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::widgets::Widget;
+
+    fn render_line(widget: Table<'static>, width: u16) -> String {
+        let area = Rect::new(0, 0, width, 1);
+        let mut buffer = Buffer::empty(area);
+        widget.render(area, &mut buffer);
+        (0..area.width)
+            .map(|x| buffer[(x, 0)].symbol().to_string())
+            .collect::<String>()
+    }
+
+    /// The device-list hint row separates every hint by exactly one space and right-aligns
+    /// the version like the dashboard row does.
+    #[test]
+    fn action_bar_hints_are_single_spaced_and_the_version_is_right_aligned() {
+        let rendered = render_line(action_bar(false, false, 0), 130);
+        let expected = format!(
+            "[q → exit] [up/down → navigate] [enter → open/close] [s → stop scan |] \
+             [c → characteristics] [o → settings]{:>23}",
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(rendered.trim_end(), expected);
+    }
+
+    /// The dashboard hint row advertises exactly the keys that work on that screen,
+    /// with exit first - its exit key is Ctrl+C, not the device list's `q`.
+    #[test]
+    fn dashboard_bar_hints_the_settings_key_and_version() {
+        let rendered = render_line(dashboard_action_bar(), 80);
+        assert!(
+            rendered.contains("[ctrl+c → exit]"),
+            "rendered: {rendered:?}"
+        );
+        assert!(
+            rendered.contains("[o → settings]"),
+            "rendered: {rendered:?}"
+        );
+        assert!(
+            rendered.contains(env!("CARGO_PKG_VERSION")),
+            "rendered: {rendered:?}"
+        );
+        assert!(
+            rendered.find("[ctrl+c → exit]").unwrap() < rendered.find("[o → settings]").unwrap(),
+            "exit must be hinted before settings: {rendered:?}"
+        );
+        assert!(
+            !rendered.contains("[q →"),
+            "the dashboard must not hint the device-list quit key: {rendered:?}"
+        );
+    }
+}

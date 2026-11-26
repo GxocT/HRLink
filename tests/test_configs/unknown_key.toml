@@ -1,0 +1,4 @@
+# A key no accepted section carries: `bogus_key` sits under the known `[ble]` section.
+[ble]
+bogus_key = 1
+saved_name = "Polar H10"

@@ -1,0 +1,18 @@
+# Slow dummy band 86..=88 with file logging on, so the test can watch the heart rate file
+# while malformed and unused requests hit the HTTP server.
+[http]
+enabled = true
+url = "127.0.0.1:61166/bpm"
+
+[misc]
+log_level = "info"
+write_bpm_to_file = true
+write_rr_to_file = false
+bpm_file_path = "tests/output/http_bad_requests_bpm"
+
+[dummy]
+enabled = true
+low_bpm = 86
+high_bpm = 88
+bpm_speed = 0.2
+loops_before_dc = 0

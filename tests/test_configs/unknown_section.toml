@@ -1,0 +1,11 @@
+# An upstream leftover: `[osc]` is not one of this fork's accepted sections.
+[osc]
+enabled = true
+host_ip = "127.0.0.1"
+target_ip = "127.0.0.1"
+port = 9100
+hide_disconnections = true
+
+[http]
+enabled = true
+url = "127.0.0.1:61168/bpm"

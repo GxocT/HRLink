@@ -1,0 +1,18 @@
+# Slow dummy band 86..=88 with every output file disabled, including the RR file's path.
+[http]
+enabled = true
+url = "127.0.0.1:61165/bpm"
+
+[misc]
+log_level = "info"
+write_bpm_to_file = false
+write_rr_to_file = false
+bpm_file_path = "tests/output/http_no_files_bpm"
+rr_file_path = "tests/output/http_no_files_rr"
+
+[dummy]
+enabled = true
+low_bpm = 86
+high_bpm = 88
+bpm_speed = 0.2
+loops_before_dc = 0

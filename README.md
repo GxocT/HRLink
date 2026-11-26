@@ -1,0 +1,62 @@
+# HRLink
+
+HRLink connects to a BLE heart-rate sensor and publishes its data, based on
+[iron-heart](https://github.com/nullstalgia/iron-heart) by
+[nullstalgia](https://github.com/nullstalgia): the live BPM on an HTTP endpoint and in
+single-value `bpm` / `rr` text files. A small terminal UI picks the device and shows the readout.
+
+## ✨ Features
+
+- Works with any BLE Heart Rate Monitor (Polar, Coospo, etc.)
+- 📡 HTTP endpoint serving the current BPM — poll it from any client, no extra scripts
+- 📝 `bpm` and `rr` files, one value each — perfect for an OBS Text Source
+- 📈 Terminal UI: live BPM, RR interval, battery, session high/low, BPM/RR charts
+- 🔁 Quick reconnect to the saved device on startup
+- 🧪 Dummy mode — test the outputs without owning a sensor
+
+## 🚀 Usage
+
+1. Run `hrlink.exe`
+2. Power on the sensor, pick it in the device list, press `enter`
+3. The TUI title shows the published URL (default `http://127.0.0.1:62151/bpm`) — point your
+   client at it
+
+## ⚙️ Configuration
+
+`hrlink.toml` sits next to the executable (always for `portable` builds) or in
+`%APPDATA%\hrlink\`. Unknown sections or keys are rejected at load.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `ble.saved_name` / `ble.saved_address` | `""` | device to reconnect to automatically |
+| `ble.never_ask_to_save` | `false` | never ask to remember the connected device |
+| `ble.rr_ignore_after_empty` | `0` | updates to discard after one that reports no RR |
+| `ble.packet_timeout_secs` | `30` | seconds without packets before "disconnected" |
+| `http.enabled` | `true` | publish the live BPM over HTTP |
+| `http.url` | `127.0.0.1:62151/bpm` | `host:port/path`, no scheme |
+| `misc.log_level` | `debug` | `off`, `error`, `warn`, `info`, `debug`, `trace` |
+| `misc.write_bpm_to_file` | `false` | write the current BPM to `bpm_file_path` |
+| `misc.write_rr_to_file` | `false` | write the latest RR interval (ms) to `rr_file_path` |
+| `misc.bpm_file_path` | `bpm` | path of the BPM output file |
+| `misc.rr_file_path` | `rr` | path of the RR output file |
+| `dummy.enabled` | `false` | ignore BLE, simulate heart rate for testing |
+| `dummy.low_bpm` / `dummy.high_bpm` | `50` / `120` | simulated BPM band |
+| `dummy.bpm_speed` | `1.5` | simulated packets per second |
+| `dummy.loops_before_dc` | `2` | full band cycles per simulated disconnect, `0` = never |
+| `tui.session_stats_use_12hr` | `true` | 12-hour timestamps in session stats |
+| `tui.chart_bpm_enabled` / `tui.chart_rr_enabled` | `true` | show the BPM / RR charts |
+| `tui.charts_combine` | `true` | stack the charts instead of side-by-side |
+| `tui.chart_rr_max` | `2.0` | RR chart scale maximum, in seconds |
+| `tui.chart_rr_clamp_high` / `tui.chart_rr_clamp_low` | `true` / `false` | clamp RR values to the chart scale |
+
+## 🔧 Building
+
+```sh
+cargo build --release --features portable
+```
+
+Windows is the supported target; on Linux also install `libdbus-1-dev` for the BLE backend.
+
+---
+
+MIT licensed — see [LICENSE](LICENSE).
