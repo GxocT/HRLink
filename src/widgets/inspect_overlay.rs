@@ -36,7 +36,7 @@ pub fn inspect_overlay(
                     .title("Characteristics")
                     .border_style(Style::default().fg(theme::FG_FRAME)),
             )
-            .highlight_style(Style::default().add_modifier(Modifier::BOLD));
+            .row_highlight_style(Style::default().add_modifier(Modifier::BOLD));
     }
 
     for characteristic in characteristics {
@@ -100,7 +100,7 @@ pub fn inspect_overlay(
                 .title("Characteristics")
                 .border_style(Style::default().fg(theme::FG_FRAME)),
         )
-        .highlight_style(Style::default().add_modifier(Modifier::BOLD))
+        .row_highlight_style(Style::default().add_modifier(Modifier::BOLD))
 }
 
 #[cfg(test)]

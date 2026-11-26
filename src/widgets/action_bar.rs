@@ -1,5 +1,5 @@
 use ratatui::{
-    layout::{Alignment, Constraint},
+    layout::{Constraint, HorizontalAlignment},
     style::Style,
     text::Line,
     widgets::{Cell, Row, Table},
@@ -42,7 +42,7 @@ pub fn action_bar(
     widths.push(Constraint::Fill(1));
     let mut cells: Vec<Cell> = hints.into_iter().map(Cell::from).collect();
     cells.push(Cell::from(
-        Line::from(env!("CARGO_PKG_VERSION")).alignment(Alignment::Right),
+        Line::from(env!("CARGO_PKG_VERSION")).alignment(HorizontalAlignment::Right),
     ));
     let info_rows = vec![Row::new(cells).style(Style::default().fg(theme::FG_MUTED))];
 
@@ -57,7 +57,7 @@ pub fn dashboard_action_bar() -> Table<'static> {
         Row::new(vec![
             Cell::from("[ctrl+c → exit]"),
             Cell::from("[o → settings]"),
-            Cell::from(Line::from(env!("CARGO_PKG_VERSION")).alignment(Alignment::Right)),
+            Cell::from(Line::from(env!("CARGO_PKG_VERSION")).alignment(HorizontalAlignment::Right)),
         ])
         .style(Style::default().fg(theme::FG_MUTED)),
     ];

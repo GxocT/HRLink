@@ -15,10 +15,10 @@ portable = []
 
 [dependencies]
 btleplug = "0.13"
-ratatui = "0.28"
-tui-input = "0.10.1"
+ratatui = "0.30"
+tui-input = "0.15.5"
 tokio = { version = "1", features = ["full"] }
-crossterm = { version = "0.28", features = ["event-stream"] }
+crossterm = { version = "0.29", features = ["event-stream"] }
 futures = "0.3"
 chrono = "0.4"
 uuid = "1"
@@ -33,7 +33,7 @@ better-panic = "0.3.0"
 strip-ansi-escapes = "0.2.0"
 thiserror = "1.0.63"
 tokio-util = "0.7.11"
-ratatui-macros = "0.4.3"
+ratatui-macros = "0.7.2"
 directories = "5.0.1"
 argh = "0.1.12"
 num_enum = "0.7.3"
