@@ -20,6 +20,7 @@ pub fn render_table(f: &mut Frame, area: Rect, app: &App) {
         line!["Battery Level"],
         line!["Session High"],
         line!["Session Low"],
+        line!["Session Avg"],
     ];
 
     let heart_rate_status = &app.heart_rate_status;
@@ -68,18 +69,26 @@ pub fn render_table(f: &mut Frame, area: Rect, app: &App) {
         app.session_low_bpm.1.format(time_format)
     );
 
+    let avg_string = format!(
+        "{:.0} BPM / {:.0} (2m)",
+        app.session_avg_bpm(),
+        app.recent_avg_bpm()
+    );
+
     let content = vec![
         Cell::from(heart_rate_status.heart_rate_bpm.to_string()),
         Cell::from(rr_string),
         Cell::from(battery_string).style(battery_style),
         Cell::from(high_string),
         Cell::from(low_string),
+        Cell::from(avg_string),
     ];
 
     let constraints = vec![
         Constraint::Length(15),
         Constraint::Length(20),
         Constraint::Length(15),
+        Constraint::Length(20),
         Constraint::Length(20),
         Constraint::Length(20),
     ];

@@ -1,0 +1,99 @@
+name: Release
+
+# Tag-only by design: the project has no PRs, and daily checks run as local gates.
+# A v* tag push is simultaneously the release request and the proof of validity:
+# nothing is built into the release unless every gate below is green on that commit.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      - name: Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Check tag against Cargo.toml version
+        shell: pwsh
+        run: |
+          $ver = (cargo pkgid) -split '@' | Select-Object -Last 1
+          $tag = '${{ github.ref_name }}'
+          if ($tag -ne "v$ver") {
+              Write-Error "Tag '$tag' does not match Cargo.toml version '$ver'; refusing to build or publish."
+              exit 1
+          }
+          "RELEASE_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Releasing HRLink $tag (Cargo.toml version $ver)"
+
+      - name: Format check
+        run: cargo fmt --check
+
+      - name: Lints
+        run: cargo clippy --all-targets
+
+      - name: Tests
+        run: cargo test
+
+      - name: Build portable release
+        run: cargo build --release --features portable
+
+      - name: Package zip and SHA512
+        shell: pwsh
+        run: |
+          $zip = "HRLink-v$env:RELEASE_VERSION-win-x64.zip"
+          Compress-Archive -Path target/release/hrlink.exe -DestinationPath $zip -Force
+          $hash = (Get-FileHash -Algorithm SHA512 -Path $zip).Hash.ToLower()
+          "$hash  $zip" | Out-File -Encoding ascii "$zip.sha512"
+          Get-Item $zip, "$zip.sha512" | Format-Table Name, Length
+
+      - name: Publish GitHub release
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $zip = "HRLink-v$env:RELEASE_VERSION-win-x64.zip"
+          $checksum = "$zip.sha512"
+          $notes = "release-notes/$tag.md"
+          if (Test-Path $notes) {
+              gh release create $tag $zip $checksum --title $tag --notes-file $notes
+          } else {
+              gh release create $tag $zip $checksum --title $tag
+          }
+          if ($LASTEXITCODE -ne 0) {
+              # Re-pushed tag: the release already exists, replace its assets and notes.
+              gh release upload $tag $zip $checksum --clobber
+              if (Test-Path $notes) {
+                  gh release edit $tag --title $tag --notes-file $notes
+              } else {
+                  gh release edit $tag --title $tag
+              }
+          }
+          gh release view $tag

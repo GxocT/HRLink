@@ -13,6 +13,7 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 - 📈 Terminal UI: live BPM, RR interval, battery, session high/low, BPM/RR charts
 - ⌨️ Quick `b` / `r` keys on the readout screen show/hide the BPM / RR charts (session-only,
   the saved config is untouched)
+- 📊 Session average and last-2-minute average shown next to the session high/low
 - 🔁 Quick reconnect to the saved device on startup
 - 🧪 Dummy mode — test the outputs without owning a sensor
 
