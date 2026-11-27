@@ -8,7 +8,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{
     broadcast::{self, Receiver as BReceiver, Sender as BSender},
@@ -142,6 +142,12 @@ pub const SETTINGS_ROW_HTTP_URL: usize = 1;
 /// Rows 2..=7 are the `[tui]` toggles; row 8 is `tui.chart_rr_max`.
 pub const SETTINGS_ROWS: usize = 9;
 
+// How far back the dashboard's "(2m)" recent-average window reaches, in seconds.
+// Deliberately a time window, not CHART_BPM_MAX_ELEMENTS samples: the BLE notification
+// rate is device-chosen and dummy mode's bpm_speed is configurable, so a sample-count
+// window would not keep the "(2m)" promise.
+pub const SESSION_AVG_WINDOW_SECS: f64 = 120.0;
+
 pub struct App {
     // Devices as found by the BLE thread
     pub ble_rx: Receiver<DeviceUpdate>,
@@ -190,6 +196,11 @@ pub struct App {
     pub rr_dataset: Vec<(f64, f64)>,
     pub session_high_bpm: (f64, DateTime<Local>),
     pub session_low_bpm: (f64, DateTime<Local>),
+    // Mean over every accepted reading this session (sum/count), plus the rolling
+    // time window behind the "(2m)" average in the Session Avg column.
+    pub session_bpm_sum: f64,
+    pub session_bpm_count: u64,
+    pub bpm_window: VecDeque<(Instant, f64)>,
     // Usually same as session but can have a margin applied
     pub chart_high_bpm: f64,
     pub chart_mid_bpm: f64,
@@ -284,6 +295,9 @@ impl App {
             http_cancel: None,
             session_high_bpm: (0.0, Local::now()),
             session_low_bpm: (0.0, Local::now()),
+            session_bpm_sum: 0.0,
+            session_bpm_count: 0,
+            bpm_window: VecDeque::new(),
             chart_high_bpm: 0.0,
             chart_low_bpm: 0.0,
             chart_mid_bpm: 0.0,
@@ -858,7 +872,45 @@ impl App {
         self.heart_rate_history.is_empty() && self.rr_history.is_empty()
     }
 
+    /// Push a reading into the recent-BPM window and drop entries older than
+    /// `SESSION_AVG_WINDOW_SECS`. `at` is a parameter so tests can run a fake clock;
+    /// callers pass monotonically non-decreasing timestamps.
+    fn push_bpm_window(window: &mut VecDeque<(Instant, f64)>, at: Instant, bpm: f64) {
+        window.push_back((at, bpm));
+        while let Some(&(t, _)) = window.front() {
+            if at.duration_since(t).as_secs_f64() > SESSION_AVG_WINDOW_SECS {
+                window.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Mean BPM of every accepted reading this session; 0.0 before the first one.
+    pub fn session_avg_bpm(&self) -> f64 {
+        if self.session_bpm_count == 0 {
+            0.0
+        } else {
+            self.session_bpm_sum / self.session_bpm_count as f64
+        }
+    }
+
+    /// Mean BPM of the readings inside the recent window; 0.0 while it is empty.
+    /// Entries only leave the window as readings arrive, so the value freezes along
+    /// with the rest of the table when the source goes quiet.
+    pub fn recent_avg_bpm(&self) -> f64 {
+        if self.bpm_window.is_empty() {
+            0.0
+        } else {
+            self.bpm_window.iter().map(|&(_, bpm)| bpm).sum::<f64>() / self.bpm_window.len() as f64
+        }
+    }
+
     fn update_session_stats(&mut self, new_bpm: f64, new_rr: Option<&Duration>) {
+        let now = Instant::now();
+        self.session_bpm_sum += new_bpm;
+        self.session_bpm_count += 1;
+        Self::push_bpm_window(&mut self.bpm_window, now, new_bpm);
         if self.session_low_bpm.0 == 0.0 || self.session_high_bpm.0 == 0.0 {
             let margin = if self.ignore_margins_for_vhs {
                 0.0
@@ -1429,7 +1481,10 @@ mod tests {
         app.toggle_bpm_chart();
         assert_ne!(app.settings.tui.chart_bpm_enabled, bpm_before, "bpm flips");
         app.toggle_bpm_chart();
-        assert_eq!(app.settings.tui.chart_bpm_enabled, bpm_before, "bpm flips back");
+        assert_eq!(
+            app.settings.tui.chart_bpm_enabled, bpm_before,
+            "bpm flips back"
+        );
         let rr_before = app.settings.tui.chart_rr_enabled;
         app.toggle_rr_chart();
         assert_ne!(app.settings.tui.chart_rr_enabled, rr_before, "rr flips");
@@ -1637,6 +1692,71 @@ mod tests {
         assert!(
             !app.rr_dataset.is_empty(),
             "the re-enabled RR chart fills its dataset from the next reading"
+        );
+    }
+
+    #[test]
+    fn bpm_window_prunes_by_time_not_sample_count() {
+        let base = Instant::now();
+        let mut window = VecDeque::new();
+        // 1 Hz for two minutes plus one reading: 121 entries, the oldest exactly at
+        // the window edge, so none is strictly older than 120 s yet.
+        for i in 0..=120u32 {
+            App::push_bpm_window(
+                &mut window,
+                base + Duration::from_secs(u64::from(i)),
+                60.0 + f64::from(i),
+            );
+        }
+        assert_eq!(window.len(), 121);
+
+        // One second later the base reading is 121 s old and falls out; everything
+        // from base+1s stays inside the 120-second window.
+        App::push_bpm_window(&mut window, base + Duration::from_secs(121), 99.0);
+        assert_eq!(window.len(), 121);
+        assert_eq!(window.front(), Some(&(base + Duration::from_secs(1), 61.0)));
+
+        // A 2 Hz source (dummy bpm_speed = 2.0): 120 readings span only a minute,
+        // so they all fit in the window even though that is CHART_BPM_MAX_ELEMENTS
+        // worth of samples.
+        let mut fast = VecDeque::new();
+        for i in 0..120u32 {
+            App::push_bpm_window(
+                &mut fast,
+                base + Duration::from_millis(500 * u64::from(i)),
+                70.0,
+            );
+        }
+        assert_eq!(
+            fast.len(),
+            120,
+            "one minute of 2 Hz data fits inside 120 seconds"
+        );
+
+        // A jump far ahead empties the whole time window even though 120 samples
+        // would still have been "enough" for a sample-count window.
+        App::push_bpm_window(&mut fast, base + Duration::from_secs(181), 80.0);
+        assert_eq!(
+            fast.len(),
+            1,
+            "every stored reading is more than 120 s old at 181 s, only the new one remains"
+        );
+    }
+
+    #[test]
+    fn session_and_recent_averages_track_accepted_readings() {
+        let mut app = build_test_app("session-avg");
+        assert_eq!(app.session_avg_bpm(), 0.0, "no readings yet means 0 BPM");
+        assert_eq!(app.recent_avg_bpm(), 0.0, "an empty window means 0 BPM");
+
+        for bpm in [60.0, 70.0, 80.0] {
+            app.update_session_stats(bpm, None);
+        }
+        assert_eq!(app.session_avg_bpm(), 70.0);
+        assert_eq!(
+            app.recent_avg_bpm(),
+            70.0,
+            "the whole session fits in two minutes, so both averages agree"
         );
     }
 }
