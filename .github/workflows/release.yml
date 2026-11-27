@@ -79,21 +79,22 @@ jobs:
         shell: pwsh
         run: |
           $tag = '${{ github.ref_name }}'
+          $title = "HRLink $env:RELEASE_VERSION"
           $zip = "HRLink-v$env:RELEASE_VERSION-win-x64.zip"
           $checksum = "$zip.sha512"
           $notes = "release-notes/$tag.md"
           if (Test-Path $notes) {
-              gh release create $tag $zip $checksum --title $tag --notes-file $notes
+              gh release create $tag $zip $checksum --title $title --notes-file $notes
           } else {
-              gh release create $tag $zip $checksum --title $tag
+              gh release create $tag $zip $checksum --title $title
           }
           if ($LASTEXITCODE -ne 0) {
               # Re-pushed tag: the release already exists, replace its assets and notes.
               gh release upload $tag $zip $checksum --clobber
               if (Test-Path $notes) {
-                  gh release edit $tag --title $tag --notes-file $notes
+                  gh release edit $tag --title $title --notes-file $notes
               } else {
-                  gh release edit $tag --title $tag
+                  gh release edit $tag --title $title
               }
           }
           gh release view $tag
