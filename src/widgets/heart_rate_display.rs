@@ -77,7 +77,10 @@ mod tests {
         fn get_cursor_position(&mut self) -> Result<Position, Self::Error> {
             Ok(Position::new(0, 0))
         }
-        fn set_cursor_position<P: Into<Position>>(&mut self, _position: P) -> Result<(), Self::Error> {
+        fn set_cursor_position<P: Into<Position>>(
+            &mut self,
+            _position: P,
+        ) -> Result<(), Self::Error> {
             Ok(())
         }
         fn clear(&mut self) -> Result<(), Self::Error> {
