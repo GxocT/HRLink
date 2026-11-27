@@ -265,9 +265,15 @@ mod tests {
 
         app.view = AppView::HeartRateView;
         handle_key_events(&mut app, key(KeyCode::Char('b')));
-        assert_ne!(app.settings.tui.chart_bpm_enabled, bpm_before, "`b` flips BPM");
+        assert_ne!(
+            app.settings.tui.chart_bpm_enabled, bpm_before,
+            "`b` flips BPM"
+        );
         handle_key_events(&mut app, key(KeyCode::Char('b')));
-        assert_eq!(app.settings.tui.chart_bpm_enabled, bpm_before, "`b` flips back");
+        assert_eq!(
+            app.settings.tui.chart_bpm_enabled, bpm_before,
+            "`b` flips back"
+        );
         handle_key_events(&mut app, key(KeyCode::Char('r')));
         assert_ne!(app.settings.tui.chart_rr_enabled, rr_before, "`r` flips RR");
 

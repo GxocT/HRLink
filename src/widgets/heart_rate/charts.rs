@@ -188,15 +188,26 @@ mod tests {
         let mut buffer = Buffer::empty(area);
         legend.render(area, &mut buffer);
 
-        assert_eq!(area.width, 7, "two border cells plus two padding cells around the 3-char label");
+        assert_eq!(
+            area.width, 7,
+            "two border cells plus two padding cells around the 3-char label"
+        );
         assert_eq!(buffer[(area.x, 2)].symbol(), "│", "left border");
         assert_eq!(
             buffer[(area.x + 1, 2)].symbol(),
             " ",
             "the cell between the border and the label stays blank"
         );
-        assert_eq!(buffer[(area.x + 2, 2)].symbol(), "B", "the label starts one cell in");
-        assert_eq!(buffer[(area.x + 4, 2)].symbol(), "M", "the label ends before the padding");
+        assert_eq!(
+            buffer[(area.x + 2, 2)].symbol(),
+            "B",
+            "the label starts one cell in"
+        );
+        assert_eq!(
+            buffer[(area.x + 4, 2)].symbol(),
+            "M",
+            "the label ends before the padding"
+        );
         assert_eq!(buffer[(area.x + 5, 2)].symbol(), " ", "right padding");
         assert_eq!(buffer[(area.x + 6, 2)].symbol(), "│", "right border");
     }
@@ -209,12 +220,35 @@ mod tests {
         let mut buffer = Buffer::empty(area);
         legend.render(area, &mut buffer);
 
-        assert_eq!(area.width, 7, "three chars of label plus two border and two padding cells");
-        assert_eq!(buffer[(area.x + 1, 2)].symbol(), " ", "left padding on the BPM line");
-        assert_eq!(buffer[(area.x + 2, 2)].symbol(), "B", "the BPM label starts one cell in");
-        assert_eq!(buffer[(area.x + 1, 3)].symbol(), " ", "left padding on the RR line");
-        assert_eq!(buffer[(area.x + 2, 3)].symbol(), "R", "the RR label starts one cell in");
-        assert_eq!(buffer[(area.x + 3, 3)].symbol(), "R", "with no brackets around it");
+        assert_eq!(
+            area.width, 7,
+            "three chars of label plus two border and two padding cells"
+        );
+        assert_eq!(
+            buffer[(area.x + 1, 2)].symbol(),
+            " ",
+            "left padding on the BPM line"
+        );
+        assert_eq!(
+            buffer[(area.x + 2, 2)].symbol(),
+            "B",
+            "the BPM label starts one cell in"
+        );
+        assert_eq!(
+            buffer[(area.x + 1, 3)].symbol(),
+            " ",
+            "left padding on the RR line"
+        );
+        assert_eq!(
+            buffer[(area.x + 2, 3)].symbol(),
+            "R",
+            "the RR label starts one cell in"
+        );
+        assert_eq!(
+            buffer[(area.x + 3, 3)].symbol(),
+            "R",
+            "with no brackets around it"
+        );
         assert_eq!(buffer[(area.x + 5, 3)].symbol(), " ", "right padding");
         assert_eq!(buffer[(area.x + 6, 3)].symbol(), "│", "right border");
     }
@@ -225,7 +259,10 @@ mod tests {
     #[test]
     fn tick_labels_hold_their_columns_with_single_edge_blanks() {
         let spans = |line: Line| -> Vec<String> {
-            line.spans.iter().map(|s| s.content.as_ref().to_owned()).collect()
+            line.spans
+                .iter()
+                .map(|s| s.content.as_ref().to_owned())
+                .collect()
         };
 
         assert_eq!(

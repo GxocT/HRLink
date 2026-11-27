@@ -69,7 +69,10 @@ pub fn render(app: &mut App, f: &mut Frame) {
                 Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(f.area());
             heart_rate_display(app, f, hr_area);
             f.render_widget(
-                dashboard_action_bar(app.settings.tui.chart_bpm_enabled, app.settings.tui.chart_rr_enabled),
+                dashboard_action_bar(
+                    app.settings.tui.chart_bpm_enabled,
+                    app.settings.tui.chart_rr_enabled,
+                ),
                 hint_area,
             );
         }
