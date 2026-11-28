@@ -26,9 +26,10 @@ use crate::errors::AppError;
 use crate::heart_rate::ble::HEART_RATE_SERVICE_UUID;
 use crate::heart_rate::dummy::dummy_thread;
 use crate::http::http_publish_thread;
-use crate::settings::{HttpUrlParts, Settings};
+use crate::settings::{HttpUrlParts, Settings, ViewMode};
 use crate::ui::table_state_scroll;
 use crate::widgets::prompts::SavePromptChoice;
+use crate::zones::{Boundaries, Zone};
 use crate::{
     heart_rate::HeartRateStatus,
     heart_rate::ble::start_notification_thread,
@@ -178,6 +179,12 @@ pub struct App {
     pub frame_count: Wrapping<usize>,
     pub settings: Settings,
     pub heart_rate_status: HeartRateStatus,
+    /// The zone of the latest reading, `None` while `zones.enabled` is false. Recomputed
+    /// whenever a reading is accepted or the `[zones]` settings change.
+    pub current_zone: Option<Zone>,
+    /// The dashboard's session-only view override, set by the `v` quick toggle; `None`
+    /// defers to the persisted `tui.view_mode`.
+    pub view_override: Option<ViewMode>,
     pub cancel_app: CancellationToken,
     pub cancel_actors: CancellationToken,
     pub ble_thread_handle: Option<JoinHandle<()>>,
@@ -259,6 +266,13 @@ impl App {
                 Settings::default()
             }
         };
+        // The zone view paints from the first frame: with zones on, the pre-first-reading
+        // state is the 0 BPM reading's zone.
+        let initial_zone = if settings.zones.enabled {
+            Some(Boundaries::from_max_bpm(settings.zones.max_bpm).zone_of(0.0))
+        } else {
+            None
+        };
         Self {
             ble_tx,
             ble_rx,
@@ -281,6 +295,8 @@ impl App {
             error_message,
             settings,
             heart_rate_status: HeartRateStatus::default(),
+            current_zone: initial_zone,
+            view_override: None,
             heart_rate_history: VecDeque::with_capacity(CHART_BPM_MAX_ELEMENTS),
             rr_history: VecDeque::with_capacity(CHART_RR_MAX_ELEMENTS),
             bpm_dataset: Vec::with_capacity(CHART_BPM_MAX_ELEMENTS),
@@ -381,6 +397,7 @@ impl App {
                             self.append_to_history(&data);
                         }
                         self.heart_rate_status = data;
+                        self.recompute_zone();
                     }
                     AppUpdate::Error(error) => self.handle_error_update(error),
                     AppUpdate::HttpReady(url) => {
@@ -722,6 +739,43 @@ impl App {
         self.settings.tui.chart_rr_enabled = !self.settings.tui.chart_rr_enabled;
     }
 
+    /// Re-derives the painted zone from the latest reading and the `[zones]` settings.
+    /// While zones are disabled there is no zone to paint, so the value is `None` and the
+    /// zone view stays unreachable. Called on every accepted reading and whenever the
+    /// `[zones]` settings change.
+    pub fn recompute_zone(&mut self) {
+        if !self.settings.zones.enabled {
+            self.current_zone = None;
+            return;
+        }
+        let boundaries = Boundaries::from_max_bpm(self.settings.zones.max_bpm);
+        self.current_zone = Some(boundaries.zone_of(f64::from(self.heart_rate_status.heart_rate_bpm)));
+    }
+
+    /// The dashboard screen to render: the persisted `tui.view_mode` is the start, the `v`
+    /// quick toggle overrides it for the running session, and zones disabled pin the view
+    /// to BPM+RR so the zone screen is never shown.
+    pub fn effective_view(&self) -> ViewMode {
+        if !self.settings.zones.enabled {
+            return ViewMode::BpmRr;
+        }
+        self.view_override.unwrap_or(self.settings.tui.view_mode)
+    }
+
+    /// The dashboard's `v` quick toggle: switches between the BPM+RR and zone views for
+    /// this run only, never writing the config file (the settings screen stays the only
+    /// place that persists `tui.view_mode`). Inert while zones are disabled.
+    pub fn toggle_zone_view(&mut self) {
+        if !self.settings.zones.enabled {
+            return;
+        }
+        self.view_override = Some(if self.effective_view() == ViewMode::Zones {
+            ViewMode::BpmRr
+        } else {
+            ViewMode::Zones
+        });
+    }
+
     /// Opens the settings screen with a fresh draft, only from an idle screen (never
     /// over popups or other overlays).
     pub fn open_settings(&mut self) {
@@ -860,6 +914,9 @@ impl App {
         tui.chart_rr_clamp_high = draft.chart_rr_clamp_high;
         tui.chart_rr_clamp_low = draft.chart_rr_clamp_low;
         tui.chart_rr_max = draft.chart_rr_max;
+
+        // The painted zone depends on `[zones]`: re-derive it from the latest reading.
+        self.recompute_zone();
 
         self.try_save_settings();
         if http_changed {
@@ -1757,6 +1814,79 @@ mod tests {
             app.recent_avg_bpm(),
             70.0,
             "the whole session fits in two minutes, so both averages agree"
+        );
+    }
+
+    /// The painted zone follows every delivered reading (a 0 reading is Z1), and
+    /// disabled zones leave no zone at all.
+    #[test]
+    fn current_zone_follows_readings_and_the_zones_switch() {
+        let mut app = build_test_app("current-zone");
+        app.settings.zones.max_bpm = 180; // boundaries 108/126/144/162
+
+        let status = HeartRateStatus {
+            heart_rate_bpm: 130,
+            ..HeartRateStatus::default()
+        };
+        app.app_handlers(AppRx::AppUpdate(AppUpdate::HeartRateStatus(status)));
+        assert_eq!(
+            app.current_zone,
+            Some(Zone::Z3),
+            "130 BPM at a 180 maximum sits in Z3"
+        );
+
+        let zero = HeartRateStatus {
+            heart_rate_bpm: 0,
+            ..HeartRateStatus::default()
+        };
+        app.app_handlers(AppRx::AppUpdate(AppUpdate::HeartRateStatus(zero)));
+        assert_eq!(
+            app.current_zone,
+            Some(Zone::Z1),
+            "a 0 BPM reading still reads Z1"
+        );
+
+        app.settings.zones.enabled = false;
+        app.recompute_zone();
+        assert_eq!(app.current_zone, None, "disabled zones paint no zone");
+    }
+
+    /// `v` switches views for the run only and never writes `tui.view_mode`; the start
+    /// view comes from the setting, and disabled zones pin the view to BPM+RR.
+    #[test]
+    fn view_toggle_is_session_only_and_disabled_zones_pin_the_view() {
+        let mut app = build_test_app("view-toggle");
+        assert_eq!(app.effective_view(), ViewMode::BpmRr, "the default start view");
+        assert_eq!(app.view_override, None, "no override yet, the setting decides");
+
+        app.settings.tui.view_mode = ViewMode::Zones;
+        assert_eq!(
+            app.effective_view(),
+            ViewMode::Zones,
+            "the setting alone starts the zone view"
+        );
+
+        app.toggle_zone_view();
+        assert_eq!(app.effective_view(), ViewMode::BpmRr, "`v` switches back");
+        app.toggle_zone_view();
+        assert_eq!(app.effective_view(), ViewMode::Zones, "`v` switches to the zones view");
+        assert_eq!(
+            app.settings.tui.view_mode,
+            ViewMode::Zones,
+            "the quick toggle never changes the persisted start view"
+        );
+
+        app.settings.zones.enabled = false;
+        assert_eq!(
+            app.effective_view(),
+            ViewMode::BpmRr,
+            "disabled zones pin the view even over an active override"
+        );
+        app.toggle_zone_view();
+        assert_eq!(
+            app.view_override,
+            Some(ViewMode::Zones),
+            "`v` is inert while zones are disabled: the override stays as it was"
         );
     }
 }

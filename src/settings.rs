@@ -47,8 +47,8 @@ impl ViewMode {
     /// The stored spelling of this mode.
     pub const fn as_str(self) -> &'static str {
         match self {
-            ViewMode::BpmRr => "bpm_rr",
-            ViewMode::Zones => "zones",
+            Self::BpmRr => "bpm_rr",
+            Self::Zones => "zones",
         }
     }
 }
@@ -60,8 +60,8 @@ impl<'de> serde::Deserialize<'de> for ViewMode {
     {
         let value = <String as serde::Deserialize>::deserialize(deserializer)?;
         match value.as_str() {
-            "bpm_rr" => Ok(ViewMode::BpmRr),
-            "zones" => Ok(ViewMode::Zones),
+            "bpm_rr" => Ok(Self::BpmRr),
+            "zones" => Ok(Self::Zones),
             other => Err(serde::de::Error::unknown_variant(other, &["bpm_rr", "zones"])),
         }
     }
@@ -126,7 +126,7 @@ impl<'de> serde::Deserialize<'de> for ZoneTheme {
     {
         let value = <String as serde::Deserialize>::deserialize(deserializer)?;
         match value.as_str() {
-            "classic" => Ok(ZoneTheme::Classic),
+            "classic" => Ok(Self::Classic),
             other => Err(serde::de::Error::unknown_variant(other, &["classic"])),
         }
     }

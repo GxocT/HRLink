@@ -84,6 +84,9 @@ pub fn handle_key_events(app: &mut App, key_event: KeyEvent) {
         KeyCode::Char('r') if app.is_on_dashboard() => {
             app.toggle_rr_chart();
         }
+        KeyCode::Char('v') if app.is_on_dashboard() => {
+            app.toggle_zone_view();
+        }
         KeyCode::Char('j') => {
             app.scroll_down();
         }
@@ -121,6 +124,48 @@ mod tests {
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::from(code)
+    }
+
+    /// Zones: `v` switches views both ways on the dashboard, is inert on the device
+    /// list, over popups, and while zones are disabled.
+    #[test]
+    fn v_switches_views_on_the_dashboard_and_stays_inert_elsewhere() {
+        use crate::settings::ViewMode;
+        let mut app = idle_app("v-toggle");
+
+        handle_key_events(&mut app, key(KeyCode::Char('v')));
+        assert_eq!(
+            app.view_override, None,
+            "`v` does nothing on the device list"
+        );
+
+        app.view = AppView::HeartRateView;
+        handle_key_events(&mut app, key(KeyCode::Char('v')));
+        assert_eq!(app.view_override, Some(ViewMode::Zones), "`v` switches to zones");
+        handle_key_events(&mut app, key(KeyCode::Char('v')));
+        assert_eq!(app.view_override, Some(ViewMode::BpmRr), "`v` switches back");
+
+        app.error_message = Some(ErrorPopup::UserMustDismiss("a popup".to_string()));
+        handle_key_events(&mut app, key(KeyCode::Char('v')));
+        assert_eq!(
+            app.view_override,
+            Some(ViewMode::BpmRr),
+            "`v` is inert over a popup"
+        );
+        app.error_message = None;
+
+        app.settings.zones.enabled = false;
+        handle_key_events(&mut app, key(KeyCode::Char('v')));
+        assert_eq!(
+            app.view_override,
+            Some(ViewMode::BpmRr),
+            "`v` is inert while zones are disabled"
+        );
+        assert_eq!(
+            app.effective_view(),
+            ViewMode::BpmRr,
+            "disabled zones pin the view to BPM+RR"
+        );
     }
 
     /// 3.3: `o` opens the screen from the idle list, and the open screen owns the keys:
