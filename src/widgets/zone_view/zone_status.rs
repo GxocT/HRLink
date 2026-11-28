@@ -85,9 +85,9 @@ mod tests {
 
     fn dashboard_app(name: &str) -> App {
         let args = crate::args::TopLevelCmd {
-            config_override: Some(std::env::temp_dir().join(format!(
-                "hrlink-zonestatus-test-{name}.toml"
-            ))),
+            config_override: Some(
+                std::env::temp_dir().join(format!("hrlink-zonestatus-test-{name}.toml")),
+            ),
             config_required: false,
             no_save: true,
             skip_prompts: true,
@@ -132,7 +132,10 @@ mod tests {
         send_bpm(&mut app, 130);
         let buf = render_status(&app);
         let content = buffer_content(&buf);
-        assert!(content.contains("130"), "the BPM number reads 130: {content:?}");
+        assert!(
+            content.contains("130"),
+            "the BPM number reads 130: {content:?}"
+        );
         assert!(content.contains("[Z3]"), "the strip names Z3: {content:?}");
 
         // The number is painted Z3: the digit '3' of "130" sits inside the Z3 color.
@@ -140,7 +143,11 @@ mod tests {
             .map(|x| &buf[(x, 1)])
             .find(|cell| cell.symbol() == "3")
             .expect("the number 130 is rendered");
-        assert_eq!(number_cell.fg, zone_color(Zone::Z3), "the number is Z3-painted");
+        assert_eq!(
+            number_cell.fg,
+            zone_color(Zone::Z3),
+            "the number is Z3-painted"
+        );
 
         let strip: Vec<&ratatui::buffer::Cell> =
             (0..buf.area.width).map(|x| &buf[(x, 2)]).collect();
@@ -179,7 +186,10 @@ mod tests {
         let buf = render_status(&app);
         let content = buffer_content(&buf);
         assert!(content.contains("BPM 0"), "the number reads 0: {content:?}");
-        assert!(content.contains("[Z1]"), "Z1 is the current zone: {content:?}");
+        assert!(
+            content.contains("[Z1]"),
+            "Z1 is the current zone: {content:?}"
+        );
         let zero_cell = (0..buf.area.width)
             .map(|x| &buf[(x, 1)])
             .find(|cell| cell.symbol() == "0")

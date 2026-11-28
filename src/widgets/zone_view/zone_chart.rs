@@ -221,8 +221,22 @@ impl Widget for ZoneChart<'_> {
             let (x_first, y_first) = pair[0];
             let (x_second, y_second) = pair[1];
             grid.paint_segment(
-                map_point(x_first, y_first, self.y_low, self.y_high, grid_width, grid_height),
-                map_point(x_second, y_second, self.y_low, self.y_high, grid_width, grid_height),
+                map_point(
+                    x_first,
+                    y_first,
+                    self.y_low,
+                    self.y_high,
+                    grid_width,
+                    grid_height,
+                ),
+                map_point(
+                    x_second,
+                    y_second,
+                    self.y_low,
+                    self.y_high,
+                    grid_width,
+                    grid_height,
+                ),
                 segment_style(self.boundaries, y_first, y_second),
             );
         }
@@ -401,7 +415,10 @@ mod tests {
         legend.render(legend_area, &mut buf);
 
         let content = buffer_content(&buf);
-        assert!(content.contains("Zones"), "the chart names itself: {content:?}");
+        assert!(
+            content.contains("Zones"),
+            "the chart names itself: {content:?}"
+        );
         assert!(content.contains(" 100 "), "the low BPM tick is labeled");
         assert!(content.contains(" 115 "), "the middle BPM tick is labeled");
         assert!(content.contains(" 130 "), "the high BPM tick is labeled");

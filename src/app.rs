@@ -757,7 +757,8 @@ impl App {
             return;
         }
         let boundaries = Boundaries::from_max_bpm(self.settings.zones.max_bpm);
-        self.current_zone = Some(boundaries.zone_of(f64::from(self.heart_rate_status.heart_rate_bpm)));
+        self.current_zone =
+            Some(boundaries.zone_of(f64::from(self.heart_rate_status.heart_rate_bpm)));
     }
 
     /// The dashboard screen to render: the persisted `tui.view_mode` is the start, the `v`
@@ -1694,7 +1695,11 @@ mod tests {
         let draft = app.settings_draft.as_ref().expect("the screen stays open");
         assert!(!draft.zones_enabled, "the draft mirrors the toggle");
         assert_eq!(app.current_zone, None, "disabled zones paint no zone");
-        assert_eq!(app.effective_view(), ViewMode::BpmRr, "the view pins to BPM+RR");
+        assert_eq!(
+            app.effective_view(),
+            ViewMode::BpmRr,
+            "the view pins to BPM+RR"
+        );
     }
 
     /// 6.2: the `zones.max_bpm` field applies whole numbers in 100-250 and refuses
@@ -1706,7 +1711,11 @@ mod tests {
         app.open_settings();
         app.settings_state.select(Some(SETTINGS_ROW_ZONES_MAX_BPM));
         app.activate_settings_row();
-        assert_eq!(app.sub_state, SubState::SettingsEdit, "the row opens a field");
+        assert_eq!(
+            app.sub_state,
+            SubState::SettingsEdit,
+            "the row opens a field"
+        );
 
         for rejected in ["300", "99", "15.5", "nope", ""] {
             app.settings_input = Input::new(rejected.to_string());
@@ -1716,9 +1725,15 @@ mod tests {
                 SubState::SettingsEdit,
                 "the rejected {rejected:?} value keeps the field editable"
             );
-            let error = app.settings_error.clone().expect("the failure is shown inline");
+            let error = app
+                .settings_error
+                .clone()
+                .expect("the failure is shown inline");
             if !rejected.is_empty() {
-                assert!(error.contains(rejected), "the error names {rejected:?}: {error}");
+                assert!(
+                    error.contains(rejected),
+                    "the error names {rejected:?}: {error}"
+                );
             }
             assert_eq!(
                 app.settings.zones.max_bpm, max_before,
@@ -1728,10 +1743,17 @@ mod tests {
 
         app.settings_input = Input::new("185".to_string());
         app.apply_settings_field();
-        assert_eq!(app.sub_state, SubState::SettingsView, "a valid value commits");
+        assert_eq!(
+            app.sub_state,
+            SubState::SettingsView,
+            "a valid value commits"
+        );
         assert_eq!(app.settings.zones.max_bpm, 185);
         let draft = app.settings_draft.as_ref().expect("the screen stays open");
-        assert_eq!(draft.zones_max_bpm, 185, "the draft follows the applied value");
+        assert_eq!(
+            draft.zones_max_bpm, 185,
+            "the draft follows the applied value"
+        );
     }
 
     /// 6.4: activating the `tui.view_mode` row switches the view from the next frame and
@@ -1753,14 +1775,22 @@ mod tests {
         app.settings_state.select(Some(SETTINGS_ROW_VIEW_MODE));
         app.activate_settings_row();
 
-        assert_eq!(app.settings.tui.view_mode, ViewMode::Zones, "the row committed");
+        assert_eq!(
+            app.settings.tui.view_mode,
+            ViewMode::Zones,
+            "the row committed"
+        );
         assert_eq!(
             app.effective_view(),
             ViewMode::Zones,
             "the dashboard switches from the next frame"
         );
         let draft = app.settings_draft.as_ref().expect("the screen stays open");
-        assert_eq!(draft.view_mode, ViewMode::Zones, "the draft mirrors the row");
+        assert_eq!(
+            draft.view_mode,
+            ViewMode::Zones,
+            "the draft mirrors the row"
+        );
 
         let reloaded = Settings::load(path.clone(), true).expect("the applied value was saved");
         assert_eq!(
@@ -1771,7 +1801,11 @@ mod tests {
 
         app.settings_state.select(Some(SETTINGS_ROW_VIEW_MODE));
         app.activate_settings_row();
-        assert_eq!(app.settings.tui.view_mode, ViewMode::BpmRr, "the row flips back");
+        assert_eq!(
+            app.settings.tui.view_mode,
+            ViewMode::BpmRr,
+            "the row flips back"
+        );
 
         app.stop_http();
         let _ = std::fs::remove_file(&path);
@@ -1995,8 +2029,15 @@ mod tests {
     #[test]
     fn view_toggle_is_session_only_and_disabled_zones_pin_the_view() {
         let mut app = build_test_app("view-toggle");
-        assert_eq!(app.effective_view(), ViewMode::BpmRr, "the default start view");
-        assert_eq!(app.view_override, None, "no override yet, the setting decides");
+        assert_eq!(
+            app.effective_view(),
+            ViewMode::BpmRr,
+            "the default start view"
+        );
+        assert_eq!(
+            app.view_override, None,
+            "no override yet, the setting decides"
+        );
 
         app.settings.tui.view_mode = ViewMode::Zones;
         assert_eq!(
@@ -2008,7 +2049,11 @@ mod tests {
         app.toggle_zone_view();
         assert_eq!(app.effective_view(), ViewMode::BpmRr, "`v` switches back");
         app.toggle_zone_view();
-        assert_eq!(app.effective_view(), ViewMode::Zones, "`v` switches to the zones view");
+        assert_eq!(
+            app.effective_view(),
+            ViewMode::Zones,
+            "`v` switches to the zones view"
+        );
         assert_eq!(
             app.settings.tui.view_mode,
             ViewMode::Zones,

@@ -141,9 +141,17 @@ mod tests {
 
         app.view = AppView::HeartRateView;
         handle_key_events(&mut app, key(KeyCode::Char('v')));
-        assert_eq!(app.view_override, Some(ViewMode::Zones), "`v` switches to zones");
+        assert_eq!(
+            app.view_override,
+            Some(ViewMode::Zones),
+            "`v` switches to zones"
+        );
         handle_key_events(&mut app, key(KeyCode::Char('v')));
-        assert_eq!(app.view_override, Some(ViewMode::BpmRr), "`v` switches back");
+        assert_eq!(
+            app.view_override,
+            Some(ViewMode::BpmRr),
+            "`v` switches back"
+        );
 
         app.error_message = Some(ErrorPopup::UserMustDismiss("a popup".to_string()));
         handle_key_events(&mut app, key(KeyCode::Char('v')));

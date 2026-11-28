@@ -62,7 +62,10 @@ impl<'de> serde::Deserialize<'de> for ViewMode {
         match value.as_str() {
             "bpm_rr" => Ok(Self::BpmRr),
             "zones" => Ok(Self::Zones),
-            other => Err(serde::de::Error::unknown_variant(other, &["bpm_rr", "zones"])),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["bpm_rr", "zones"],
+            )),
         }
     }
 }
@@ -745,7 +748,10 @@ mod tests {
             .expect_err("an unknown view_mode must be a load error");
         let _ = std::fs::remove_file(&path);
         let message = error.to_string();
-        assert!(message.contains("tv"), "the error must name `tv`: {message}");
+        assert!(
+            message.contains("tv"),
+            "the error must name `tv`: {message}"
+        );
     }
 
     /// The write shape: a saved config carries the `[zones]` section and the
@@ -766,13 +772,22 @@ mod tests {
             .get("zones")
             .and_then(toml::Value::as_table)
             .expect("saved config should contain a [zones] section");
-        assert_eq!(zones.get("max_bpm").and_then(toml::Value::as_integer), Some(190));
-        assert_eq!(zones.get("theme").and_then(toml::Value::as_str), Some("classic"));
+        assert_eq!(
+            zones.get("max_bpm").and_then(toml::Value::as_integer),
+            Some(190)
+        );
+        assert_eq!(
+            zones.get("theme").and_then(toml::Value::as_str),
+            Some("classic")
+        );
         let tui = parsed
             .get("tui")
             .and_then(toml::Value::as_table)
             .expect("saved config should contain a [tui] section");
-        assert_eq!(tui.get("view_mode").and_then(toml::Value::as_str), Some("bpm_rr"));
+        assert_eq!(
+            tui.get("view_mode").and_then(toml::Value::as_str),
+            Some("bpm_rr")
+        );
         assert_eq!(reloaded.zones.max_bpm, settings.zones.max_bpm);
         assert_eq!(reloaded.tui.view_mode, settings.tui.view_mode);
     }

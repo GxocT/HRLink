@@ -182,10 +182,7 @@ mod tests {
     /// and back from the zones screen, and the hint disappears with zones disabled.
     #[test]
     fn dashboard_hints_the_view_switch_by_its_target() {
-        let bpm_view = render_line(
-            dashboard_action_bar(true, true, Some(ViewMode::BpmRr)),
-            90,
-        );
+        let bpm_view = render_line(dashboard_action_bar(true, true, Some(ViewMode::BpmRr)), 90);
         assert!(
             bpm_view.contains("[v → zones]"),
             "the BPM+RR view hints the switch to zones: {bpm_view:?}"

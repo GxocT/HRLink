@@ -7,7 +7,7 @@ use ratatui::{
 };
 
 use crate::{
-    app::{App, SettingsDraft, SETTINGS_ROW_HTTP_URL, SETTINGS_ROW_ZONES_MAX_BPM},
+    app::{App, SETTINGS_ROW_HTTP_URL, SETTINGS_ROW_ZONES_MAX_BPM, SettingsDraft},
     settings::ZONE_MAX_BPM_RANGE,
     widgets::theme,
     zones::{Boundaries, Zone, classic_palette},
@@ -77,16 +77,15 @@ fn preview_lines(max_bpm: u16) -> Vec<Line<'static>> {
         .collect::<Vec<_>>()
         .join(" / ");
     let bounds_line = Line::from(vec![
-        Span::styled(
-            "Z2..Z5 start at: ",
-            Style::default().fg(theme::FG_MUTED),
-        ),
+        Span::styled("Z2..Z5 start at: ", Style::default().fg(theme::FG_MUTED)),
         Span::raw(bounds_text),
     ]);
 
     let palette = classic_palette();
-    let mut swatches: Vec<Span<'static>> =
-        vec![Span::styled("colors: ", Style::default().fg(theme::FG_MUTED))];
+    let mut swatches: Vec<Span<'static>> = vec![Span::styled(
+        "colors: ",
+        Style::default().fg(theme::FG_MUTED),
+    )];
     for (i, zone) in [Zone::Z1, Zone::Z2, Zone::Z3, Zone::Z4, Zone::Z5]
         .into_iter()
         .enumerate()
@@ -141,7 +140,11 @@ pub fn render_settings(app: &mut App, f: &mut Frame, area: Rect) {
     // the typed value while the `zones.max_bpm` field is open.
     let max_field_open = app.sub_state == crate::app::SubState::SettingsEdit
         && app.settings_state.selected() == Some(SETTINGS_ROW_ZONES_MAX_BPM);
-    let preview_max = preview_max_bpm(max_field_open, app.settings_input.value(), draft.zones_max_bpm);
+    let preview_max = preview_max_bpm(
+        max_field_open,
+        app.settings_input.value(),
+        draft.zones_max_bpm,
+    );
     let preview = Paragraph::new(preview_lines(preview_max))
         .block(
             Block::default()
@@ -304,7 +307,11 @@ mod tests {
             "a 180 maximum names its boundaries: {text}"
         );
         for zone in [Zone::Z1, Zone::Z2, Zone::Z3, Zone::Z4, Zone::Z5] {
-            assert!(text.contains(zone.name()), "the preview names {}: {text}", zone.name());
+            assert!(
+                text.contains(zone.name()),
+                "the preview names {}: {text}",
+                zone.name()
+            );
         }
 
         let palette = classic_palette();
@@ -332,9 +339,25 @@ mod tests {
     fn the_preview_follows_a_valid_typed_maximum() {
         assert_eq!(preview_max_bpm(true, "200", 190), 200);
         assert_eq!(preview_max_bpm(true, " 175 ", 190), 175);
-        assert_eq!(preview_max_bpm(true, "300", 190), 190, "out of range keeps the draft");
-        assert_eq!(preview_max_bpm(true, "nope", 190), 190, "unparseable keeps the draft");
-        assert_eq!(preview_max_bpm(true, "", 190), 190, "an empty field keeps the draft");
-        assert_eq!(preview_max_bpm(false, "200", 190), 190, "a closed field keeps the draft");
+        assert_eq!(
+            preview_max_bpm(true, "300", 190),
+            190,
+            "out of range keeps the draft"
+        );
+        assert_eq!(
+            preview_max_bpm(true, "nope", 190),
+            190,
+            "unparseable keeps the draft"
+        );
+        assert_eq!(
+            preview_max_bpm(true, "", 190),
+            190,
+            "an empty field keeps the draft"
+        );
+        assert_eq!(
+            preview_max_bpm(false, "200", 190),
+            190,
+            "a closed field keeps the draft"
+        );
     }
 }
