@@ -150,8 +150,8 @@ pub struct ZoneSettings {
 }
 
 /// The accepted `zones.max_bpm` range, checked after deserialisation so the error names
-/// the offending value.
-const ZONE_MAX_BPM_RANGE: std::ops::RangeInclusive<u16> = 100..=250;
+/// the offending value. The settings field validates against the same range.
+pub const ZONE_MAX_BPM_RANGE: std::ops::RangeInclusive<u16> = 100..=250;
 
 /// The published address: `host:port/path` with no URI scheme in the stored value.
 #[derive(Debug, Deserialize, Serialize, Clone)]

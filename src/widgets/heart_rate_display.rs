@@ -264,4 +264,22 @@ mod tests {
         assert!(content.contains("Most Recent Data"), "the status table is back");
         assert!(content.contains("Histogram"), "the dashboard charts are back");
     }
+
+    /// 6.4: activating the `tui.view_mode` row in the settings screen switches the
+    /// dashboard content from the next frame, with nothing restarted.
+    #[test]
+    fn activating_the_view_mode_row_switches_the_rendered_screen() {
+        use crate::app::SETTINGS_ROW_VIEW_MODE;
+        let mut app = dashboard_app("view-mode-row");
+        assert!(dashboard_content(&app).contains("Histogram"), "start on BPM+RR");
+
+        app.open_settings();
+        app.settings_state.select(Some(SETTINGS_ROW_VIEW_MODE));
+        app.activate_settings_row();
+        app.close_settings();
+
+        let content = dashboard_content(&app);
+        assert!(content.contains("Zones"), "the zone screen renders after the row");
+        assert!(!content.contains("Histogram"), "the BPM+RR charts are gone");
+    }
 }
