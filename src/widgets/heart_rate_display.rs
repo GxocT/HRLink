@@ -5,7 +5,9 @@ use ratatui::{
 
 use crate::{
     app::App,
+    settings::ViewMode,
     widgets::heart_rate::{charts::ChartType, charts::render_combined_chart, tables::render_table},
+    widgets::zone_view::render_zone_view,
 };
 
 // TODO Ascii Heart Beat Animation
@@ -16,6 +18,13 @@ pub const CHART_BPM_VERT_MARGIN: f64 = 3.0;
 pub const CHART_RR_VERT_MARGIN: f64 = 0.1;
 
 pub fn heart_rate_display(app: &App, frame: &mut Frame, area: Rect) {
+    // The zone screen is a whole different layout, so it takes the area as a whole;
+    // the effective view pins itself to BPM+RR whenever zones are disabled.
+    if app.effective_view() == ViewMode::Zones {
+        render_zone_view(frame, area, app);
+        return;
+    }
+
     let vertical = Layout::vertical([Constraint::Min(4), Constraint::Percentage(100)]);
     let horizontal_shared = Layout::horizontal([Constraint::Percentage(100)]);
     let horizontal_split =
@@ -224,5 +233,35 @@ mod tests {
         );
 
         app.stop_http();
+    }
+
+    /// The zone view takes the whole dashboard area: zone status above a zone-painted
+    /// chart, and no RR anywhere - no series, labels, or legend entries. The BPM+RR
+    /// screen and its tests are untouched on the way back.
+    #[test]
+    fn the_zone_view_replaces_the_dashboard_and_hides_rr() {
+        let mut app = dashboard_app("zone-view");
+        app.bpm_dataset = vec![(0.0, 100.0), (1.0, 110.0)];
+        app.rr_dataset = vec![(0.0, 0.5), (1.0, 1.5)];
+        app.chart_low_bpm = 100.0;
+        app.chart_mid_bpm = 110.0;
+        app.chart_high_bpm = 120.0;
+        app.settings.tui.view_mode = ViewMode::Zones;
+
+        let content = dashboard_content(&app);
+        assert!(content.contains("Heart Rate"), "the zone status block is drawn");
+        assert!(content.contains("Zones"), "the zone chart is drawn");
+        assert!(content.contains("[Z1]"), "the zone strip is drawn");
+        assert!(!content.contains("RR"), "no RR text anywhere: {content:?}");
+        assert!(!content.contains("Histogram"), "the BPM+RR charts are not drawn");
+        assert!(!content.contains("Most Recent Data"), "the status table is not drawn");
+        assert!(!content.contains("0.5"), "no RR values reach the zone view: {content:?}");
+
+        // The `v` toggle brings the BPM+RR screen back with its RR content intact.
+        app.toggle_zone_view();
+        let content = dashboard_content(&app);
+        assert!(content.contains("RR"), "the BPM+RR view keeps its RR series and labels");
+        assert!(content.contains("Most Recent Data"), "the status table is back");
+        assert!(content.contains("Histogram"), "the dashboard charts are back");
     }
 }

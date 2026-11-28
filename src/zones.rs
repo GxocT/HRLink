@@ -18,7 +18,6 @@ pub enum Zone {
 
 impl Zone {
     /// The zone's zero-based position: the index into a zone palette.
-    #[allow(dead_code)] // consumed by the zone view and the settings preview
     pub const fn index(self) -> usize {
         match self {
             Self::Z1 => 0,
@@ -88,7 +87,6 @@ impl Boundaries {
     /// The zone a painted chart segment carries: the zone of the segment's
     /// higher-valued endpoint, so a segment crossing into a harder zone already reads
     /// as that zone.
-    #[allow(dead_code)] // consumed by the zone chart
     pub fn segment_zone(&self, first: f64, second: f64) -> Zone {
         self.zone_of(first.max(second))
     }
@@ -97,7 +95,6 @@ impl Boundaries {
 /// The `classic` zone palette: Z1 gray, Z2 blue, Z3 green, Z4 orange, Z5 red. The
 /// blue/green/orange/red values are the app's existing role colors, so a zone color
 /// means the same thing everywhere it appears.
-#[allow(dead_code)] // consumed by the zone view, zone chart and settings preview
 pub const fn classic_palette() -> [Color; 5] {
     [
         Color::DarkGray,
