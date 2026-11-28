@@ -28,6 +28,17 @@ impl Zone {
             Self::Z5 => 4,
         }
     }
+
+    /// The zone's display name, as the chart legend and the zone strip label it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Z1 => "Z1",
+            Self::Z2 => "Z2",
+            Self::Z3 => "Z3",
+            Self::Z4 => "Z4",
+            Self::Z5 => "Z5",
+        }
+    }
 }
 
 /// The BPM where each of Z2..Z5 starts, ascending. Z1 has no lower boundary: every
