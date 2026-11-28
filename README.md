@@ -11,8 +11,11 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 - 📡 HTTP endpoint serving the current BPM — poll it from any client, no extra scripts
 - 📝 `bpm` and `rr` files, one value each — perfect for an OBS Text Source
 - 📈 Terminal UI: live BPM, RR interval, battery, session high/low, BPM/RR charts
-- ⌨️ Quick `b` / `r` keys on the readout screen show/hide the BPM / RR charts (session-only,
-  the saved config is untouched)
+- 🎚️ Heart-rate zones: a second screen paints the BPM, a Z1..Z5 strip and the BPM chart
+  in the current zone's colors (boundaries at 60/70/80/90 % of your `zones.max_bpm`)
+- ⌨️ Quick `b` / `r` keys on the readout screen show/hide the BPM / RR charts, and `v`
+  switches between the BPM+RR and zones views (all session-only, the saved config is
+  untouched)
 - 📊 Session average and last-2-minute average shown next to the session high/low
 - 🔁 Quick reconnect to the saved device on startup
 - 🧪 Dummy mode — test the outputs without owning a sensor
@@ -51,6 +54,10 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 | `tui.charts_combine` | `true` | stack the charts instead of side-by-side |
 | `tui.chart_rr_max` | `2.0` | RR chart scale maximum, in seconds |
 | `tui.chart_rr_clamp_high` / `tui.chart_rr_clamp_low` | `true` / `false` | clamp RR values to the chart scale |
+| `tui.view_mode` | `bpm_rr` | which dashboard view a run starts with: `bpm_rr` or `zones` |
+| `zones.enabled` | `true` | show the zones view (`v`) |
+| `zones.max_bpm` | `190` | your maximum BPM (100-250); zone bounds sit at 60/70/80/90 % of it |
+| `zones.theme` | `classic` | zone color theme (the only one so far) |
 
 ## 🔧 Building
 
