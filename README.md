@@ -12,8 +12,8 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 - 📝 `bpm` and `rr` files, one value each — perfect for an OBS Text Source
 - 📈 Terminal UI: live BPM, RR interval, battery, session high/low, BPM/RR charts
 - 🎚️ Heart-rate zones: a second screen keeps the same readout table, paints its BPM cell
-  in the current zone's color and colors the BPM chart by zone, with a vertical legend
-  naming each zone's BPM range (bounds at 60/70/80/90 % of your `zones.max_bpm`)
+  in the current zone's color and colors the BPM chart and its BPM scale by zone, with a
+  vertical legend naming each zone's BPM range (bounds at 60/70/80/90 % of `max_bpm`)
 - ⌨️ Quick `b` / `r` keys on the BPM+RR screen show/hide the BPM / RR charts (the zones
   screen has no chart keys to hint), and `v` switches between the BPM+RR and zones views
   (all session-only, the saved config is untouched)
