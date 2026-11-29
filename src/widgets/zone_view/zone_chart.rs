@@ -69,7 +69,8 @@ const fn zone_ranges(boundaries: Boundaries, max_bpm: u16) -> [(u16, u16); 5] {
 }
 
 /// The rolling BPM chart painted stretch by stretch in zone colors, with BPM-only tick
-/// labels: the zone screen shows no RR, so its y-axis names BPM alone.
+/// labels that each carry the color of the zone they name: the zone screen shows no RR,
+/// so its y-axis names BPM alone.
 #[derive(Debug)]
 pub struct ZoneChart<'a> {
     dataset: &'a [(f64, f64)],
@@ -113,13 +114,18 @@ impl Widget for ZoneChart<'_> {
             .collect();
 
         // The tick labels reuse the dashboard BPM tick shape: one blank off the border,
-        // the number padded to three columns, one blank before the axis column.
-        let label_style = (theme::FG_CHART_BPM_LABEL, Modifier::BOLD);
-        let labels = vec![
-            span!(label_style; format!(" {:<3} ", self.y_low)),
-            span!(label_style; format!(" {:<3} ", self.y_mid)),
-            span!(label_style; format!(" {:<3} ", self.y_high)),
-        ];
+        // the number padded to three columns, one blank before the axis column. Each
+        // number is painted in the color of the zone it falls into.
+        let labels: Vec<Line> = [self.y_low, self.y_mid, self.y_high]
+            .into_iter()
+            .map(|bpm| {
+                let style = (
+                    palette[self.boundaries.zone_of(bpm).index()],
+                    Modifier::BOLD,
+                );
+                Line::from(span!(style; format!(" {:<3} ", bpm)))
+            })
+            .collect();
         let axis_style = Style::default().fg(theme::FG_CHART_AXIS);
 
         Chart::new(datasets)
@@ -303,6 +309,18 @@ mod tests {
             content.contains('•'),
             "the series uses the same dot marker as the dashboard chart: {content:?}"
         );
+
+        // Each tick number carries the color of its own zone: 100 is Z1, 115 is Z2 and
+        // 130 is Z3 at an 180 maximum.
+        for (row, zone) in [(1_u16, Zone::Z3), (6, Zone::Z2), (10, Zone::Z1)] {
+            assert_eq!(
+                buf[(3, row)].fg,
+                classic_palette()[zone.index()],
+                "the {} BPM tick label is painted {}: {content:?}",
+                buf[(3, row)].symbol(),
+                zone.name()
+            );
+        }
 
         let mut painted: Vec<Color> = Vec::new();
         for y in 0..buf.area.height {
