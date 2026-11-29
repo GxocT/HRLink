@@ -237,7 +237,7 @@ mod tests {
     }
 
     /// The zone view takes the whole dashboard area: the dashboard's status table (minus
-    /// its RR column) above the zone status block and a zone-painted chart, and no RR
+    /// its RR column, its BPM cell painted by zone) above a zone-painted chart, and no RR
     /// anywhere - no series, labels, or legend entries. The BPM+RR screen and its tests
     /// are untouched on the way back.
     #[test]
@@ -251,12 +251,17 @@ mod tests {
         app.settings.tui.view_mode = ViewMode::Zones;
 
         let content = dashboard_content(&app);
-        assert!(
-            content.contains("Heart Rate"),
-            "the zone status block is drawn"
+        assert_eq!(
+            content.matches("Heart Rate").count(),
+            1,
+            "only the status table names Heart Rate: the zone screen has no second \
+             zone block: {content:?}"
         );
         assert!(content.contains("Zones"), "the zone chart is drawn");
-        assert!(content.contains("[Z1]"), "the zone strip is drawn");
+        assert!(
+            content.contains("Z1 ["),
+            "the legend names the Z1 BPM range: {content:?}"
+        );
         assert!(
             content.contains("Most Recent Data"),
             "the zone screen keeps the dashboard's status table"

@@ -142,6 +142,35 @@ fn segment_style(boundaries: Boundaries, first: f64, second: f64) -> Style {
     Style::default().fg(classic_palette()[zone.index()])
 }
 
+/// The first integer BPM a boundary puts into the harder zone: a boundary is inclusive
+/// for the zone above it and readings are whole numbers, so a 129.5 boundary starts that
+/// zone at 130.
+#[allow(clippy::cast_sign_loss)] // boundaries are percentages of a positive maximum
+const fn boundary_start(boundary: f64) -> u16 {
+    boundary.ceil() as u16
+}
+
+/// The whole-BPM range each zone covers, in Z1..Z5 order: every zone starts at its own
+/// boundary and ends one BPM before the next zone starts, Z1 starts at 0 and Z5 ends at
+/// the configured maximum.
+const fn zone_ranges(boundaries: Boundaries, max_bpm: u16) -> [(u16, u16); 5] {
+    let bounds = boundaries.lower_bounds();
+    let starts = [
+        0,
+        boundary_start(bounds[0]),
+        boundary_start(bounds[1]),
+        boundary_start(bounds[2]),
+        boundary_start(bounds[3]),
+    ];
+    [
+        (starts[0], starts[1] - 1),
+        (starts[1], starts[2] - 1),
+        (starts[2], starts[3] - 1),
+        (starts[3], starts[4] - 1),
+        (starts[4], max_bpm),
+    ]
+}
+
 /// The rolling BPM chart painted segment by segment in zone colors, with BPM-only
 /// tick labels: the zone screen shows no RR, so its y-axis names BPM alone.
 #[derive(Debug)]
@@ -244,15 +273,22 @@ impl Widget for ZoneChart<'_> {
     }
 }
 
-/// The Z1..Z5 color legend: a vertical bordered popup in the chart's top-right corner,
-/// one zone per line, the same popup shape as the dashboard chart's BPM/RR legend.
-fn zone_legend(chart_area: Rect) -> (Paragraph<'static>, Rect) {
+/// The Z1..Z5 legend: a vertical popup in the chart's top-right corner, one zone per
+/// line as `Z3 [126-143]` - the zone's own BPM range for the configured maximum - each
+/// line painted in that zone's color. Same popup shape as the dashboard chart's BPM/RR
+/// legend.
+fn zone_legend(
+    chart_area: Rect,
+    boundaries: Boundaries,
+    max_bpm: u16,
+) -> (Paragraph<'static>, Rect) {
     let palette = classic_palette();
     let labels: Vec<Line<'static>> = [Zone::Z1, Zone::Z2, Zone::Z3, Zone::Z4, Zone::Z5]
         .into_iter()
-        .map(|zone| {
+        .zip(zone_ranges(boundaries, max_bpm))
+        .map(|(zone, (low, high))| {
             Line::from(Span::styled(
-                zone.name().to_owned(),
+                format!("{} [{}-{}]", zone.name(), low, high),
                 Style::default().fg(palette[zone.index()]),
             ))
         })
@@ -282,15 +318,16 @@ fn zone_legend(chart_area: Rect) -> (Paragraph<'static>, Rect) {
 }
 
 /// The zone view's BPM chart with its legend: the zone-painted series, the BPM ticks,
-/// and the Z1..Z5 color popup.
+/// and the Z1..Z5 popup naming each zone's BPM range.
 pub fn render_zone_chart(f: &mut Frame, area: Rect, app: &App) {
+    let boundaries = Boundaries::from_max_bpm(app.settings.zones.max_bpm);
     let chart = ZoneChart::new(
         &app.bpm_dataset,
         (app.chart_low_bpm, app.chart_mid_bpm, app.chart_high_bpm),
-        Boundaries::from_max_bpm(app.settings.zones.max_bpm),
+        boundaries,
     );
     f.render_widget(chart, area);
-    let (legend, legend_area) = zone_legend(area);
+    let (legend, legend_area) = zone_legend(area, boundaries, app.settings.zones.max_bpm);
     f.render_widget(Clear, legend_area);
     f.render_widget(legend, legend_area);
 }
@@ -399,15 +436,16 @@ mod tests {
         );
     }
 
-    /// The chart block names itself, the BPM ticks keep the padded dashboard shape,
-    /// and the legend carries all five zone entries in their palette colors.
+    /// The legend is a vertical popup in the chart's top-right corner: one zone per row
+    /// with its own BPM range, Z1 on top, the label one border plus one padding cell
+    /// inside the popup.
     #[test]
     fn the_chart_shows_bpm_ticks_and_the_zone_legend() {
         let dataset = [(0.0, 110.0), (1.0, 112.0)];
         let chart = ZoneChart::new(&dataset, (100.0, 115.0, 130.0), boundaries_180());
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
         chart.render(buf.area, &mut buf);
-        let (legend, legend_area) = zone_legend(buf.area);
+        let (legend, legend_area) = zone_legend(buf.area, boundaries_180(), 180);
         Clear.render(legend_area, &mut buf);
         legend.render(legend_area, &mut buf);
 
@@ -428,13 +466,12 @@ mod tests {
             );
         }
 
-        // The legend is a vertical popup in the chart's top-right corner: one zone per
-        // row, Z1 on top, the label one border plus one padding cell inside the popup.
-        let label_x = legend_area.x + 2;
+        // The popup spans (23, 1)..(38, 7): five rows plus two border rows, wide enough
+        // for the longest label.
         for (i, color) in classic_palette().iter().enumerate() {
             let row = legend_area.y + 1 + u16::try_from(i).unwrap();
             assert_eq!(
-                buf[(label_x, row)].fg,
+                buf[(legend_area.x + 2, row)].fg,
                 *color,
                 "legend entry {} keeps its palette color on its own row",
                 i + 1
@@ -444,11 +481,19 @@ mod tests {
             legend_area.height, 7,
             "five zone rows plus two border rows: {legend_area:?}"
         );
-        assert!(
-            legend_area.width <= 8,
-            "a vertical popup is as wide as its longest label plus its frame: \
-             {legend_area:?}"
-        );
+        for (zone, range) in [
+            (Zone::Z1, "Z1 [0-107]"),
+            (Zone::Z2, "Z2 [108-125]"),
+            (Zone::Z3, "Z3 [126-143]"),
+            (Zone::Z4, "Z4 [144-161]"),
+            (Zone::Z5, "Z5 [162-180]"),
+        ] {
+            assert!(
+                content.contains(range),
+                "the legend names {}'s BPM range as {range}: {content:?}",
+                zone.name()
+            );
+        }
         let second_row = (legend_area.x..legend_area.x + legend_area.width)
             .map(|x| buf[(x, legend_area.y + 2)].symbol())
             .collect::<String>();
@@ -456,6 +501,25 @@ mod tests {
             second_row.contains("Z2") && !second_row.contains("Z1"),
             "the legend lists one zone per row: {second_row:?}"
         );
+    }
+
+    /// The legend ranges follow the zone boundaries: every zone starts at its boundary
+    /// rounded up and ends one BPM before the next one starts, Z1 starts at 0 and Z5
+    /// ends at the configured maximum. A fractional boundary belongs to the harder zone.
+    #[test]
+    fn the_zone_ranges_cover_the_bpm_scale_once_each() {
+        assert_eq!(
+            zone_ranges(boundaries_180(), 180),
+            [(0, 107), (108, 125), (126, 143), (144, 161), (162, 180)]
+        );
+        // A 185 maximum: boundaries 111 / 129.5 / 148 / 166.5.
+        assert_eq!(
+            zone_ranges(Boundaries::from_max_bpm(185), 185),
+            [(0, 110), (111, 129), (130, 147), (148, 166), (167, 185)]
+        );
+        let boundaries_185 = Boundaries::from_max_bpm(185);
+        assert_eq!(boundaries_185.zone_of(129.0), Zone::Z2);
+        assert_eq!(boundaries_185.zone_of(130.0), Zone::Z3);
     }
 
     /// Before the first reading there is nothing to connect: the chart keeps its frame

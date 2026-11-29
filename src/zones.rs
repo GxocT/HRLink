@@ -60,9 +60,8 @@ impl Boundaries {
         ])
     }
 
-    /// The lower bounds of Z2..Z5, ascending: the settings preview and the zone view
-    /// name these numbers.
-    #[allow(dead_code)] // consumed by the settings preview
+    /// The lower bounds of Z2..Z5, ascending: the settings preview, the zone legend and
+    /// the zone view name these numbers.
     pub const fn lower_bounds(&self) -> &[f64; 4] {
         &self.0
     }
