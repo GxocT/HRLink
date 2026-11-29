@@ -14,8 +14,9 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 - 🎚️ Heart-rate zones: a second screen keeps the same readout table, paints its BPM cell
   in the current zone's color and colors the BPM chart and its BPM scale by zone, with a
   vertical legend naming each zone's BPM range (bounds at 60/70/80/90 % of `max_bpm`)
-- ⌨️ Quick `b` / `r` keys on the BPM+RR screen show/hide the BPM / RR charts (the zones
-  screen has no chart keys to hint), and `v` switches between the BPM+RR and zones views
+- ⌨️ Quick `b` / `r` keys on the BPM+RR screen show/hide the BPM / RR charts (on the zones
+  screen they are neither hinted nor active), and `v` switches between the BPM+RR and
+  zones views
   (all session-only, the saved config is untouched)
 - 📊 Session average and last-2-minute average shown next to the session high/low
 - 🔁 Quick reconnect to the saved device on startup
