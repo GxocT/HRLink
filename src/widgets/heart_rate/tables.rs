@@ -11,17 +11,30 @@ use crate::{app::App, heart_rate::BatteryLevel, widgets::theme};
 
 use ratatui_macros::line;
 
+/// The status table above the BPM+RR dashboard.
 pub fn render_table(f: &mut Frame, area: Rect, app: &App) {
+    f.render_widget(status_table(app, true), area);
+}
+
+/// The same table above the zone screen, without the RR column: the zone screen shows
+/// no RR anywhere, every other column is the dashboard's.
+pub fn render_table_without_rr(f: &mut Frame, area: Rect, app: &App) {
+    f.render_widget(status_table(app, false), area);
+}
+
+fn status_table(app: &App, show_rr: bool) -> Table<'static> {
     let mut rows: Vec<Row> = Vec::new();
 
-    let headers = vec![
-        line!["Heart Rate"],
-        line!["RR (sec)"],
+    let mut headers = vec![line!["Heart Rate"]];
+    if show_rr {
+        headers.push(line!["RR (sec)"]);
+    }
+    headers.extend(vec![
         line!["Battery Level"],
         line!["Session High"],
         line!["Session Low"],
         line!["Session Avg"],
-    ];
+    ]);
 
     let heart_rate_status = &app.heart_rate_status;
 
@@ -56,7 +69,6 @@ pub fn render_table(f: &mut Frame, area: Rect, app: &App) {
             .map(Duration::as_secs_f32)
             .collect::<Vec<f32>>()
     );
-
     let high_string = format!(
         "{:.0} BPM @ {}",
         app.session_high_bpm.0,
@@ -75,23 +87,27 @@ pub fn render_table(f: &mut Frame, area: Rect, app: &App) {
         app.recent_avg_bpm()
     );
 
-    let content = vec![
-        Cell::from(heart_rate_status.heart_rate_bpm.to_string()),
-        Cell::from(rr_string),
+    let mut content = vec![Cell::from(heart_rate_status.heart_rate_bpm.to_string())];
+    if show_rr {
+        content.push(Cell::from(rr_string));
+    }
+    content.extend(vec![
         Cell::from(battery_string).style(battery_style),
         Cell::from(high_string),
         Cell::from(low_string),
         Cell::from(avg_string),
-    ];
+    ]);
 
-    let constraints = vec![
+    let mut constraints = vec![Constraint::Length(15)];
+    if show_rr {
+        constraints.push(Constraint::Length(20));
+    }
+    constraints.extend(vec![
         Constraint::Length(15),
         Constraint::Length(20),
-        Constraint::Length(15),
         Constraint::Length(20),
         Constraint::Length(20),
-        Constraint::Length(20),
-    ];
+    ]);
 
     rows.push(Row::new(headers).style(Style::default().add_modifier(Modifier::BOLD)));
     rows.push(Row::new(content));
@@ -101,14 +117,12 @@ pub fn render_table(f: &mut Frame, area: Rect, app: &App) {
         |http_url| format!("Most Recent Data | BPM at {http_url}"),
     );
 
-    let table = Table::new(rows.clone(), constraints)
+    Table::new(rows, constraints)
         .block(
             Block::default()
                 .borders(Borders::ALL)
                 .title(title)
                 .border_style(Style::default().fg(theme::FG_FRAME)),
         )
-        .row_highlight_style(Style::default().add_modifier(Modifier::BOLD));
-
-    f.render_widget(table, area);
+        .row_highlight_style(Style::default().add_modifier(Modifier::BOLD))
 }

@@ -18,8 +18,9 @@ pub const CHART_BPM_VERT_MARGIN: f64 = 3.0;
 pub const CHART_RR_VERT_MARGIN: f64 = 0.1;
 
 pub fn heart_rate_display(app: &App, frame: &mut Frame, area: Rect) {
-    // The zone screen is a whole different layout, so it takes the area as a whole;
-    // the effective view pins itself to BPM+RR whenever zones are disabled.
+    // The zone screen keeps the status table but replaces everything below it, so it
+    // takes the area as a whole; the effective view pins itself to BPM+RR whenever
+    // zones are disabled.
     if app.effective_view() == ViewMode::Zones {
         render_zone_view(frame, area, app);
         return;
@@ -235,9 +236,10 @@ mod tests {
         app.stop_http();
     }
 
-    /// The zone view takes the whole dashboard area: zone status above a zone-painted
-    /// chart, and no RR anywhere - no series, labels, or legend entries. The BPM+RR
-    /// screen and its tests are untouched on the way back.
+    /// The zone view takes the whole dashboard area: the dashboard's status table (minus
+    /// its RR column) above the zone status block and a zone-painted chart, and no RR
+    /// anywhere - no series, labels, or legend entries. The BPM+RR screen and its tests
+    /// are untouched on the way back.
     #[test]
     fn the_zone_view_replaces_the_dashboard_and_hides_rr() {
         let mut app = dashboard_app("zone-view");
@@ -255,14 +257,25 @@ mod tests {
         );
         assert!(content.contains("Zones"), "the zone chart is drawn");
         assert!(content.contains("[Z1]"), "the zone strip is drawn");
+        assert!(
+            content.contains("Most Recent Data"),
+            "the zone screen keeps the dashboard's status table"
+        );
+        for column in [
+            "Battery Level",
+            "Session High",
+            "Session Low",
+            "Session Avg",
+        ] {
+            assert!(
+                content.contains(column),
+                "the status table keeps the {column} column: {content:?}"
+            );
+        }
         assert!(!content.contains("RR"), "no RR text anywhere: {content:?}");
         assert!(
             !content.contains("Histogram"),
             "the BPM+RR charts are not drawn"
-        );
-        assert!(
-            !content.contains("Most Recent Data"),
-            "the status table is not drawn"
         );
         assert!(
             !content.contains("0.5"),
@@ -277,8 +290,8 @@ mod tests {
             "the BPM+RR view keeps its RR series and labels"
         );
         assert!(
-            content.contains("Most Recent Data"),
-            "the status table is back"
+            content.contains("RR (sec)"),
+            "the status table's RR column is back on the BPM+RR view"
         );
         assert!(
             content.contains("Histogram"),

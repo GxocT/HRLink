@@ -244,29 +244,26 @@ impl Widget for ZoneChart<'_> {
     }
 }
 
-/// The Z1..Z5 color legend: a one-line bordered popup in the chart's top-right corner,
-/// the same shape as the dashboard chart's BPM/RR legend popup.
+/// The Z1..Z5 color legend: a vertical bordered popup in the chart's top-right corner,
+/// one zone per line, the same popup shape as the dashboard chart's BPM/RR legend.
 fn zone_legend(chart_area: Rect) -> (Paragraph<'static>, Rect) {
     let palette = classic_palette();
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    for (i, zone) in [Zone::Z1, Zone::Z2, Zone::Z3, Zone::Z4, Zone::Z5]
+    let labels: Vec<Line<'static>> = [Zone::Z1, Zone::Z2, Zone::Z3, Zone::Z4, Zone::Z5]
         .into_iter()
-        .enumerate()
-    {
-        if i > 0 {
-            spans.push(Span::raw(" "));
-        }
-        spans.push(Span::styled(
-            zone.name().to_owned(),
-            Style::default().fg(palette[zone.index()]),
-        ));
-    }
-    let label = Line::from(spans);
+        .map(|zone| {
+            Line::from(Span::styled(
+                zone.name().to_owned(),
+                Style::default().fg(palette[zone.index()]),
+            ))
+        })
+        .collect();
+    let label_width = labels.iter().map(Line::width).max().unwrap_or_default();
 
-    // +2 border columns, +2 more for one blank cell of padding on each side.
+    // +2 border columns, +2 more for one blank cell of padding on each side; the height
+    // is one zone per line plus the +2 border rows.
     let popup = Rect {
-        width: label.width() as u16 + 4,
-        height: 3,
+        width: label_width as u16 + 4,
+        height: labels.len() as u16 + 2,
         ..Rect::default()
     };
     let legend_area = Rect {
@@ -274,7 +271,7 @@ fn zone_legend(chart_area: Rect) -> (Paragraph<'static>, Rect) {
         y: chart_area.y + 1,
         ..popup
     };
-    let legend = Paragraph::new(label)
+    let legend = Paragraph::new(labels)
         .block(
             Block::default()
                 .borders(Borders::ALL)
@@ -431,15 +428,34 @@ mod tests {
             );
         }
 
-        // The one-line legend popup starts at (23, 2): entries three columns apart.
+        // The legend is a vertical popup in the chart's top-right corner: one zone per
+        // row, Z1 on top, the label one border plus one padding cell inside the popup.
+        let label_x = legend_area.x + 2;
         for (i, color) in classic_palette().iter().enumerate() {
+            let row = legend_area.y + 1 + u16::try_from(i).unwrap();
             assert_eq!(
-                buf[(23 + u16::try_from(i).unwrap() * 3, 2)].fg,
+                buf[(label_x, row)].fg,
                 *color,
-                "legend entry {} keeps its palette color",
+                "legend entry {} keeps its palette color on its own row",
                 i + 1
             );
         }
+        assert_eq!(
+            legend_area.height, 7,
+            "five zone rows plus two border rows: {legend_area:?}"
+        );
+        assert!(
+            legend_area.width <= 8,
+            "a vertical popup is as wide as its longest label plus its frame: \
+             {legend_area:?}"
+        );
+        let second_row = (legend_area.x..legend_area.x + legend_area.width)
+            .map(|x| buf[(x, legend_area.y + 2)].symbol())
+            .collect::<String>();
+        assert!(
+            second_row.contains("Z2") && !second_row.contains("Z1"),
+            "the legend lists one zone per row: {second_row:?}"
+        );
     }
 
     /// Before the first reading there is nothing to connect: the chart keeps its frame
