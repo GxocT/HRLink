@@ -254,6 +254,16 @@ pub fn render_combined_chart(f: &mut Frame, area: Rect, app: &App, mut chart_typ
         let bands = zone_bands(bpm_bounds[0], bpm_bounds[1], &bounds, plot.height, &pal);
         let buffer = f.buffer_mut();
         paint_zone_bands(buffer, plot, &bands);
+
+        // Zone legend in the top-right corner, same as the zone view screen.
+        let (legend, legend_area) = crate::widgets::zone_view::zone_chart::zone_legend(
+            area,
+            bounds,
+            app.settings.zones.max_bpm,
+            app.settings.zones.theme,
+        );
+        f.render_widget(Clear, legend_area);
+        f.render_widget(legend, legend_area);
     }
     // Temporarily making our own legend while we wait for Ratatui issue #1290 (https://github.com/ratatui-org/ratatui/issues/1290)
     // to allow us to change order of legend elements
@@ -526,5 +536,64 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn zone_legend_present_when_zones_enabled() {
+        use crate::widgets::heart_rate_display::tests::NullBackend;
+        use ratatui::Terminal;
+        use ratatui::backend::Backend;
+        use ratatui::layout::Size;
+
+        let app = test_app(true);
+
+        let backend = NullBackend { size: Size::new(60, 20) };
+        let mut terminal = Terminal::new(backend).expect("null backend");
+        let frame = terminal
+            .draw(|f| render_combined_chart(f, Rect::new(0, 0, 60, 20), &app, ChartType::Bpm))
+            .expect("rendering");
+        let buffer = frame.buffer;
+
+        // The legend renders "Z1" text somewhere in the top-right area.
+        let content = buffer.content();
+        let text: String = content
+            .iter()
+            .map(|cell| cell.symbol().to_string())
+            .collect();
+        assert!(
+            text.contains("Z1"),
+            "zone legend should show Z1 when zones are enabled"
+        );
+        assert!(
+            text.contains("Z5"),
+            "zone legend should show Z5 when zones are enabled"
+        );
+    }
+
+    #[test]
+    fn zone_legend_absent_when_zones_disabled() {
+        use crate::widgets::heart_rate_display::tests::NullBackend;
+        use ratatui::Terminal;
+        use ratatui::backend::Backend;
+        use ratatui::layout::Size;
+
+        let app = test_app(false);
+
+        let backend = NullBackend { size: Size::new(60, 20) };
+        let mut terminal = Terminal::new(backend).expect("null backend");
+        let frame = terminal
+            .draw(|f| render_combined_chart(f, Rect::new(0, 0, 60, 20), &app, ChartType::Bpm))
+            .expect("rendering");
+        let buffer = frame.buffer;
+
+        let content = buffer.content();
+        let text: String = content
+            .iter()
+            .map(|cell| cell.symbol().to_string())
+            .collect();
+        assert!(
+            !text.contains("Z1"),
+            "no zone legend when zones are disabled"
+        );
     }
 }

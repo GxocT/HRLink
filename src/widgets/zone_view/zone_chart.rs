@@ -156,7 +156,7 @@ impl Widget for ZoneChart<'_> {
 /// line as `Z3 [126-143]` - the zone's own BPM range for the configured maximum - each
 /// line painted in that zone's color. Same popup shape as the dashboard chart's BPM/RR
 /// legend.
-fn zone_legend(
+pub fn zone_legend(
     chart_area: Rect,
     boundaries: Boundaries,
     max_bpm: u16,
