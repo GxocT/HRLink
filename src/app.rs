@@ -747,6 +747,11 @@ impl App {
         self.settings.tui.chart_rr_enabled = !self.settings.tui.chart_rr_enabled;
     }
 
+    /// The dashboard's `z` quick toggle: show/hide the zone background bands.
+    pub const fn toggle_zone_bg(&mut self) {
+        self.settings.zones.enabled = !self.settings.zones.enabled;
+    }
+
     /// Re-derives the painted zone from the latest reading and the `[zones]` settings.
     /// While zones are disabled there is no zone to paint, so the value is `None` and the
     /// zone view stays unreachable. Called on every accepted reading and whenever the

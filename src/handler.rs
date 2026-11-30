@@ -88,6 +88,9 @@ pub fn handle_key_events(app: &mut App, key_event: KeyEvent) {
         KeyCode::Char('r') if app.is_on_dashboard() && app.effective_view() == ViewMode::BpmRr => {
             app.toggle_rr_chart();
         }
+        KeyCode::Char('z') if app.is_on_dashboard() => {
+            app.toggle_zone_bg();
+        }
         KeyCode::Char('v') if app.is_on_dashboard() => {
             app.toggle_zone_view();
         }
