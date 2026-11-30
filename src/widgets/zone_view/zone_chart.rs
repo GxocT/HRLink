@@ -23,7 +23,7 @@ use crate::widgets::heart_rate_display::CHART_BPM_MAX_ELEMENTS;
 use crate::widgets::theme;
 use crate::{
     settings::ZoneTheme,
-    zones::{Boundaries, Zone, palette},
+    zones::{Boundaries, Zone, dim_palette, palette},
 };
 
 /// The maximal stretches of adjacent samples whose segments all paint the same zone, in
@@ -160,9 +160,9 @@ pub fn zone_legend(
     chart_area: Rect,
     boundaries: Boundaries,
     max_bpm: u16,
-    theme: ZoneTheme,
 ) -> (Paragraph<'static>, Rect) {
-    let palette = palette(theme.index());
+    // Always use the dim (brightest) palette for readability, regardless of selected theme.
+    let palette = dim_palette();
     let labels: Vec<Line<'static>> = [Zone::Z1, Zone::Z2, Zone::Z3, Zone::Z4, Zone::Z5]
         .into_iter()
         .zip(zone_ranges(boundaries, max_bpm))
@@ -209,7 +209,7 @@ pub fn render_zone_chart(f: &mut Frame, area: Rect, app: &App) {
         theme,
     );
     f.render_widget(chart, area);
-    let (legend, legend_area) = zone_legend(area, boundaries, app.settings.zones.max_bpm, theme);
+    let (legend, legend_area) = zone_legend(area, boundaries, app.settings.zones.max_bpm);
     f.render_widget(Clear, legend_area);
     f.render_widget(legend, legend_area);
 }
@@ -217,7 +217,6 @@ pub fn render_zone_chart(f: &mut Frame, area: Rect, app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::zones::dim_palette;
     use ratatui::buffer::Buffer;
     use ratatui::style::Color;
     use ratatui::widgets::Widget;
@@ -291,7 +290,7 @@ mod tests {
         let chart = ZoneChart::new(&dataset, (100.0, 115.0, 130.0), boundaries_180(), ZoneTheme::Dim);
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
         chart.render(buf.area, &mut buf);
-        let (legend, legend_area) = zone_legend(buf.area, boundaries_180(), 180, ZoneTheme::Dim);
+        let (legend, legend_area) = zone_legend(buf.area, boundaries_180(), 180);
         Clear.render(legend_area, &mut buf);
         legend.render(legend_area, &mut buf);
 
