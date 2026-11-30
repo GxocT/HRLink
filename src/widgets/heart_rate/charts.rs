@@ -13,6 +13,7 @@ use crate::{
     app::App,
     widgets::heart_rate_display::{CHART_BPM_MAX_ELEMENTS, CHART_RR_MAX_ELEMENTS},
     widgets::theme,
+    zones::{Boundaries, classic_palette},
 };
 
 pub enum ChartType {
@@ -100,6 +101,70 @@ fn styled_label(bpm: f64, rr: f64, chart_type: &ChartType) -> Line<'_> {
     }
 }
 
+/// One horizontal zone band: the terminal row range and the zone's palette color.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ZoneBand {
+    row_top: u16,
+    row_bottom: u16,
+    color: ratatui::style::Color,
+}
+
+/// Compute one band per zone whose BPM range intersects `[y_low, y_high]`.
+/// Rows are in terminal coordinates (Y grows downward, BPM grows upward).
+fn zone_bands(y_low: f64, y_high: f64, boundaries: &Boundaries, plot_height: u16) -> Vec<ZoneBand> {
+    let palette = classic_palette();
+    let bounds = boundaries.lower_bounds();
+    let mut bands = Vec::new();
+
+    for i in 0..5u16 {
+        let zone_low = if i == 0 { 0.0 } else { bounds[(i - 1) as usize] };
+        let zone_high = if i == 4 { y_high } else { bounds[i as usize] };
+
+        let band_low = zone_low.max(y_low);
+        let band_high = zone_high.min(y_high);
+        if band_low >= band_high {
+            continue;
+        }
+
+        // Map BPM range to terminal rows (Y grows downward).
+        let row_top = (((y_high - band_high) / (y_high - y_low)) * plot_height as f64).round() as u16;
+        let row_bottom = (((y_high - band_low) / (y_high - y_low)) * plot_height as f64).round() as u16;
+
+        bands.push(ZoneBand {
+            row_top,
+            row_bottom: row_bottom.max(row_top + 1),
+            color: palette[i as usize],
+        });
+    }
+
+    bands
+}
+
+/// The inner plot area: the chart `Rect` minus block borders (1 row/col each side)
+/// and the Y-axis label column on the left.
+fn plot_area(area: Rect, label_width: u16) -> Rect {
+    Rect {
+        x: area.x + 1 + label_width + 1,
+        y: area.y + 1,
+        width: area.width.saturating_sub(2 + label_width + 1),
+        height: area.height.saturating_sub(2),
+    }
+}
+
+/// Paint zone bands into the buffer: set `bg` on every cell in each band's row range
+/// across the plot width. Called before the chart widget renders, so the chart's
+/// glyphs (dots, lines, axis labels) are drawn on top and keep their own fg/bg.
+fn paint_zone_bands(buffer: &mut ratatui::buffer::Buffer, plot: Rect, bands: &[ZoneBand]) {
+    for band in bands {
+        for rel_row in band.row_top..band.row_bottom {
+            let row = plot.y + rel_row;
+            for col in plot.x..plot.x + plot.width {
+                buffer[(col, row)].bg = band.color;
+            }
+        }
+    }
+}
+
 pub fn render_combined_chart(f: &mut Frame, area: Rect, app: &App, mut chart_type: ChartType) {
     let mut datasets = Vec::new();
 
@@ -166,7 +231,24 @@ pub fn render_combined_chart(f: &mut Frame, area: Rect, app: &App, mut chart_typ
                 .bounds(y_bounds),
         )
         .legend_position(None);
+
     f.render_widget(chart, area);
+
+    // Paint zone background bands after the chart widget. Setting `bg` on every
+    // cell in the band rows preserves the chart's fg (dots, lines, axis labels)
+    // while coloring the background underneath.
+    if app.settings.zones.enabled && !matches!(chart_type, ChartType::Rr) {
+        let bounds = Boundaries::from_max_bpm(app.settings.zones.max_bpm);
+        let label_width = match chart_type {
+            ChartType::Combined => 10,
+            ChartType::Bpm => 5,
+            ChartType::Rr => unreachable!(),
+        };
+        let plot = plot_area(area, label_width);
+        let bands = zone_bands(bpm_bounds[0], bpm_bounds[1], &bounds, plot.height);
+        let buffer = f.buffer_mut();
+        paint_zone_bands(buffer, plot, &bands);
+    }
     // Temporarily making our own legend while we wait for Ratatui issue #1290 (https://github.com/ratatui-org/ratatui/issues/1290)
     // to allow us to change order of legend elements
     let (legend, legend_area) = bpm_rr_legend(&chart_type, area);
@@ -295,5 +377,150 @@ mod tests {
             vec![" 0.5 "],
             "RR-only keeps one blank at each edge"
         );
+    }
+
+    #[test]
+    fn zone_bands_cover_intersecting_zones_with_correct_rows() {
+        use crate::zones::Boundaries;
+        let boundaries = Boundaries::from_max_bpm(180);
+        // y_low=90, y_high=160, plot_height=10
+        // Z1: 0..108 ∩ 90..160 = 90..108
+        // Z2: 108..126
+        // Z3: 126..144
+        // Z4: 144..160 (clipped, Z4 upper is 162)
+        // Z5: 162..∞ — outside window, skipped
+        let bands = zone_bands(90.0, 160.0, &boundaries, 10);
+        assert_eq!(bands.len(), 4, "Z1 clipped, Z2, Z3, Z4");
+
+        let palette = classic_palette();
+        assert_eq!(bands[0].color, palette[0], "Z1 gray");
+        assert_eq!(bands[1].color, palette[1], "Z2 blue");
+        assert_eq!(bands[2].color, palette[2], "Z3 green");
+        assert_eq!(bands[3].color, palette[3], "Z4 orange");
+
+        // Z4 is the top band: row_top should be 0 (bpm=160 maps to row 0)
+        assert_eq!(bands[3].row_top, 0);
+        // Z1 is the bottom band: row_bottom should be 10 (bpm=90 maps to row 10)
+        assert_eq!(bands[0].row_bottom, 10);
+        // Bands are contiguous: each lower band's top meets the band above's bottom
+        assert_eq!(bands[0].row_top, bands[1].row_bottom, "Z1 top = Z2 bottom");
+        assert_eq!(bands[1].row_top, bands[2].row_bottom, "Z2 top = Z3 bottom");
+        assert_eq!(bands[2].row_top, bands[3].row_bottom, "Z3 top = Z4 bottom");
+    }
+
+    #[test]
+    fn plot_area_excludes_borders_label_and_axis_line() {
+        let area = Rect::new(0, 0, 60, 20);
+        let plot = plot_area(area, 5);
+        assert_eq!(plot.x, 7, "1 border + 5 label + 1 axis line");
+        assert_eq!(plot.y, 1, "1 border");
+        assert_eq!(plot.width, 52, "60 - 2 borders - 5 label - 1 axis line");
+        assert_eq!(plot.height, 18, "20 - 2 borders");
+    }
+
+    #[test]
+    fn paint_zone_bands_sets_background_color_in_band_rows() {
+        use crate::zones::Boundaries;
+        let area = Rect::new(0, 0, 20, 10);
+        let plot = plot_area(area, 5);
+        let boundaries = Boundaries::from_max_bpm(180);
+        let bands = zone_bands(90.0, 160.0, &boundaries, plot.height);
+
+        let mut buffer = Buffer::empty(area);
+        paint_zone_bands(&mut buffer, plot, &bands);
+
+        let palette = classic_palette();
+        // Check a cell in the Z3 band (index 2)
+        let z3 = &bands[2];
+        let mid_row = plot.y + (z3.row_top + z3.row_bottom) / 2;
+        let mid_col = plot.x + plot.width / 2;
+        assert_eq!(buffer[(mid_col, mid_row)].bg, palette[2], "Z3 band bg is green");
+
+        // A cell outside the plot area (in the label column) should be untouched
+        let label_col = area.x + 1;
+        assert_eq!(buffer[(label_col, mid_row)].bg, ratatui::style::Color::Reset);
+    }
+
+    fn test_app(zones_enabled: bool) -> App {
+        let mut app = crate::widgets::heart_rate_display::tests::dashboard_app("zone_bg");
+        app.chart_low_bpm = 90.0;
+        app.chart_high_bpm = 160.0;
+        app.chart_mid_bpm = 125.0;
+        app.settings.zones.enabled = zones_enabled;
+        app.settings.zones.max_bpm = 180;
+        app.bpm_dataset = vec![(0.0, 95.0), (1.0, 115.0), (2.0, 135.0), (3.0, 150.0)];
+        app
+    }
+
+    #[test]
+    fn zone_background_is_painted_when_zones_enabled() {
+        use crate::zones::Boundaries;
+        use crate::widgets::heart_rate_display::tests::NullBackend;
+        use ratatui::Terminal;
+        use ratatui::backend::Backend;
+        use ratatui::layout::Size;
+
+        let app = test_app(true);
+
+        let backend = NullBackend { size: Size::new(60, 20) };
+        let mut terminal = Terminal::new(backend).expect("null backend");
+        let frame = terminal
+            .draw(|f| render_combined_chart(f, Rect::new(0, 0, 60, 20), &app, ChartType::Bpm))
+            .expect("rendering");
+        let buffer = frame.buffer;
+
+        let palette = classic_palette();
+        let boundaries = Boundaries::from_max_bpm(180);
+        let plot = plot_area(Rect::new(0, 0, 60, 20), 5);
+        let bands = zone_bands(90.0, 160.0, &boundaries, plot.height);
+
+        // Z2 band (index 1): check a cell in its row range (use a column unlikely
+        // to have a data point so the chart doesn't overwrite the bg)
+        let z2 = &bands[1];
+        let row = plot.y + (z2.row_top + z2.row_bottom) / 2;
+        let col = plot.x + plot.width - 2;
+        assert_eq!(
+            buffer[(col, row)].bg,
+            palette[1],
+            "Z2 band cell has blue background"
+        );
+
+        // Z4 band (index 3): check a cell in its row range
+        let z4 = &bands[3];
+        let row4 = plot.y + (z4.row_top + z4.row_bottom) / 2;
+        let col4 = plot.x + 5;
+        assert_eq!(
+            buffer[(col4, row4)].bg,
+            palette[3],
+            "Z4 band cell has orange background"
+        );
+    }
+
+    #[test]
+    fn zone_background_disabled_no_bands() {
+        use crate::widgets::heart_rate_display::tests::NullBackend;
+        use ratatui::Terminal;
+        use ratatui::backend::Backend;
+        use ratatui::layout::Size;
+
+        let app = test_app(false);
+
+        let backend = NullBackend { size: Size::new(60, 20) };
+        let mut terminal = Terminal::new(backend).expect("null backend");
+        let frame = terminal
+            .draw(|f| render_combined_chart(f, Rect::new(0, 0, 60, 20), &app, ChartType::Bpm))
+            .expect("rendering");
+        let buffer = frame.buffer;
+
+        let plot = plot_area(Rect::new(0, 0, 60, 20), 5);
+        for row in plot.y..plot.y + plot.height {
+            for col in plot.x..plot.x + plot.width {
+                assert_eq!(
+                    buffer[(col, row)].bg,
+                    ratatui::style::Color::Reset,
+                    "no zone band at ({col}, {row}) when zones are disabled"
+                );
+            }
+        }
     }
 }

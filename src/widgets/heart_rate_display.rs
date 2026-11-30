@@ -52,7 +52,7 @@ pub fn heart_rate_display(app: &App, frame: &mut Frame, area: Rect) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::app::App;
     use crate::args::TopLevelCmd;
@@ -66,8 +66,8 @@ mod tests {
     /// A backend that drops every draw command: the widgets render into the terminal's
     /// buffers, and `CompletedFrame` hands the result back for inspection.
     #[derive(Debug)]
-    struct NullBackend {
-        size: Size,
+    pub(crate) struct NullBackend {
+        pub size: Size,
     }
 
     impl Backend for NullBackend {
@@ -113,7 +113,7 @@ mod tests {
         }
     }
 
-    fn dashboard_app(name: &str) -> App {
+    pub(crate) fn dashboard_app(name: &str) -> App {
         let args = TopLevelCmd {
             config_override: Some(
                 std::env::temp_dir().join(format!("hrlink-hrdisplay-test-{name}.toml")),
