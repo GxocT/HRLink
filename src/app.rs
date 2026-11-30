@@ -17,7 +17,7 @@ use tokio::sync::{
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 use tui_input::Input;
 
 use crate::args::{SubCommands, TopLevelCmd};
@@ -143,8 +143,8 @@ pub struct SettingsDraft {
 pub const SETTINGS_ROW_HTTP_ENABLED: usize = 0;
 pub const SETTINGS_ROW_HTTP_URL: usize = 1;
 /// Rows 2..=6 are the `[tui]` toggles; row 7 is `tui.chart_rr_max`, rows 8..=10 the zone
-/// switch, the maximum heart rate field, and the start-view row. `tui.chart_bpm_enabled`
-/// is no longer a row: the BPM chart is always visible.
+/// switch, the maximum heart rate field, and the start-view row. There is no BPM toggle:
+/// the BPM chart is always visible.
 pub const SETTINGS_ROW_CHART_RR_MAX: usize = 7;
 pub const SETTINGS_ROW_ZONES_ENABLED: usize = 8;
 pub const SETTINGS_ROW_ZONES_MAX_BPM: usize = 9;
@@ -239,8 +239,6 @@ impl App {
         let (ble_tx, ble_rx) = mpsc::channel(50);
         let (broadcast_tx, broadcast_rx) = broadcast::channel::<AppUpdate>(50);
 
-        let mut error_message = None;
-
         let exe_path = std::env::current_exe().expect("Failed to get executable path");
 
         let config_path = arg_config.config_override.clone().unwrap_or_else(|| {
@@ -262,13 +260,17 @@ impl App {
         let allow_modifying_config = !arg_config.no_save;
         let settings = match Settings::load(config_path.clone(), arg_config.config_required) {
             Ok(settings) => settings,
+            // 0.x beta: an invalid configuration is not an error the user has to fix — it is
+            // reset to defaults. `Settings::load` still detects and names the problem; the
+            // reaction is a warn log and a fresh default file, unless `-n` forbids the write.
             Err(e) => {
-                error!("Failed to load settings: {}", e);
-                error_message = Some(ErrorPopup::detailed(
-                    "Failed to load settings! Please fix file or delete to regenerate.",
-                    e,
-                ));
-                Settings::default()
+                warn!("Configuration invalid ({}); starting with defaults", e);
+                if allow_modifying_config {
+                    if let Err(write_err) = Settings::defaults().save(&config_path) {
+                        error!("Failed to write the default configuration: {}", write_err);
+                    }
+                }
+                Settings::defaults()
             }
         };
         // The zone view paints from the first frame: with zones on, the pre-first-reading
@@ -297,7 +299,7 @@ impl App {
             selected_characteristics: Vec::new(),
             inspection_in_progress: false,
             frame_count: Wrapping::default(),
-            error_message,
+            error_message: None,
             settings,
             heart_rate_status: HeartRateStatus::default(),
             current_zone: initial_zone,
@@ -1056,10 +1058,8 @@ impl App {
     }
 
     fn update_chart_data(&mut self) {
-        // The BPM chart is always visible, so `chart_bpm_enabled` (kept in the settings
-        // struct for config backward-compatibility) is ignored here as well: the BPM
-        // dataset is always built, and RR normalization for the combined chart depends
-        // only on `charts_combine`.
+        // The BPM chart is always visible: the BPM dataset is always built, and RR
+        // normalization for the combined chart depends only on `charts_combine`.
         let rr_enabled = self.settings.tui.chart_rr_enabled;
         let combine = self.settings.tui.charts_combine;
         if rr_enabled {
@@ -1393,6 +1393,55 @@ mod tests {
             "the test config should load cleanly"
         );
         app
+    }
+
+    /// 10.1: a corrupt config (unknown key) is reset to defaults at startup — the app runs
+    /// with the built-in defaults, no error popup, and the file on disk is rewritten with
+    /// the default configuration (which itself loads cleanly).
+    #[test]
+    fn invalid_config_is_reset_to_defaults() {
+        let path = temp_config_path("invalid-reset");
+        std::fs::write(&path, "[tui]\nbogus_key = true\n").unwrap();
+
+        let args = TopLevelCmd {
+            config_override: Some(path.clone()),
+            config_required: true,
+            no_save: false,
+            skip_prompts: true,
+            subcommands: None,
+        };
+        let app = App::build(&args, Some(CancellationToken::new()));
+
+        assert!(app.error_message.is_none(), "the reset is quiet: no error popup");
+        assert_eq!(app.settings, Settings::defaults());
+
+        let on_disk = Settings::load(path, true).expect("the rewritten file must be valid");
+        assert_eq!(on_disk, Settings::defaults());
+    }
+
+    /// 10.1: with `no_save` the corrupt file is not touched at all — byte-identical.
+    #[test]
+    fn invalid_config_with_no_save_leaves_the_file_untouched() {
+        let path = temp_config_path("invalid-nosave");
+        let corrupt = "[tui]\nbogus_key = true\n";
+        std::fs::write(&path, corrupt).unwrap();
+
+        let args = TopLevelCmd {
+            config_override: Some(path.clone()),
+            config_required: true,
+            no_save: true,
+            skip_prompts: true,
+            subcommands: None,
+        };
+        let app = App::build(&args, Some(CancellationToken::new()));
+
+        assert!(app.error_message.is_none());
+        assert_eq!(app.settings, Settings::defaults());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            corrupt,
+            "the file must be byte-identical to the corrupt input"
+        );
     }
 
     fn app_with_one_device(name: &str) -> App {
