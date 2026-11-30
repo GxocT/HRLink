@@ -72,7 +72,7 @@ pub fn render(app: &mut App, f: &mut Frame) {
                 dashboard_action_bar(
                     app.settings.tui.chart_bpm_enabled,
                     app.settings.tui.chart_rr_enabled,
-                    app.settings.zones.enabled.then(|| app.effective_view()),
+                    Some(app.effective_view()),
                     app.settings.zones.enabled,
                     app.settings.zones.theme,
                 ),
