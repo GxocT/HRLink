@@ -142,40 +142,43 @@ mod tests {
     fn v_switches_views_on_the_dashboard_and_stays_inert_elsewhere() {
         let mut app = idle_app("v-toggle");
 
+        let initial_view = app.settings.tui.view_mode;
         handle_key_events(&mut app, key(KeyCode::Char('v')));
         assert_eq!(
-            app.view_override, None,
+            app.settings.tui.view_mode, initial_view,
             "`v` does nothing on the device list"
         );
 
         app.view = AppView::HeartRateView;
         handle_key_events(&mut app, key(KeyCode::Char('v')));
         assert_eq!(
-            app.view_override,
-            Some(ViewMode::Zones),
-            "`v` switches to zones"
+            app.settings.tui.view_mode,
+            ViewMode::Zones,
+            "`v` switches to zones and persists"
         );
         handle_key_events(&mut app, key(KeyCode::Char('v')));
         assert_eq!(
-            app.view_override,
-            Some(ViewMode::BpmRr),
-            "`v` switches back"
+            app.settings.tui.view_mode,
+            ViewMode::BpmRr,
+            "`v` switches back and persists"
         );
 
         app.error_message = Some(ErrorPopup::UserMustDismiss("a popup".to_string()));
+        let view_before_popup = app.settings.tui.view_mode;
         handle_key_events(&mut app, key(KeyCode::Char('v')));
         assert_eq!(
-            app.view_override,
-            Some(ViewMode::BpmRr),
+            app.settings.tui.view_mode,
+            view_before_popup,
             "`v` is inert over a popup"
         );
         app.error_message = None;
 
         app.settings.zones.enabled = false;
+        let view_before_disabled = app.settings.tui.view_mode;
         handle_key_events(&mut app, key(KeyCode::Char('v')));
         assert_eq!(
-            app.view_override,
-            Some(ViewMode::BpmRr),
+            app.settings.tui.view_mode,
+            view_before_disabled,
             "`v` is inert while zones are disabled"
         );
         assert_eq!(

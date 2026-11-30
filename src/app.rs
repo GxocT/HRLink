@@ -190,9 +190,6 @@ pub struct App {
     /// The zone of the latest reading, `None` while `zones.enabled` is false. Recomputed
     /// whenever a reading is accepted or the `[zones]` settings change.
     pub current_zone: Option<Zone>,
-    /// The dashboard's session-only view override, set by the `v` quick toggle; `None`
-    /// defers to the persisted `tui.view_mode`.
-    pub view_override: Option<ViewMode>,
     pub cancel_app: CancellationToken,
     pub cancel_actors: CancellationToken,
     pub ble_thread_handle: Option<JoinHandle<()>>,
@@ -304,7 +301,6 @@ impl App {
             settings,
             heart_rate_status: HeartRateStatus::default(),
             current_zone: initial_zone,
-            view_override: None,
             heart_rate_history: VecDeque::with_capacity(CHART_BPM_MAX_ELEMENTS),
             rr_history: VecDeque::with_capacity(CHART_RR_MAX_ELEMENTS),
             bpm_dataset: Vec::with_capacity(CHART_BPM_MAX_ELEMENTS),
@@ -778,21 +774,22 @@ impl App {
         if !self.settings.zones.enabled {
             return ViewMode::BpmRr;
         }
-        self.view_override.unwrap_or(self.settings.tui.view_mode)
+        self.settings.tui.view_mode
     }
 
-    /// The dashboard's `v` quick toggle: switches between the BPM+RR and zone views for
-    /// this run only, never writing the config file (the settings screen stays the only
-    /// place that persists `tui.view_mode`). Inert while zones are disabled.
+    /// The dashboard's `v` toggle: switches between the BPM+RR and zone views and
+    /// persists the choice to the config file. Inert while zones are disabled.
     pub fn toggle_zone_view(&mut self) {
         if !self.settings.zones.enabled {
             return;
         }
-        self.view_override = Some(if self.effective_view() == ViewMode::Zones {
-            ViewMode::BpmRr
-        } else {
-            ViewMode::Zones
-        });
+        self.settings.tui.view_mode =
+            if self.effective_view() == ViewMode::Zones {
+                ViewMode::BpmRr
+            } else {
+                ViewMode::Zones
+            };
+        let _ = self.save_settings();
     }
 
     /// Opens the settings screen with a fresh draft, only from an idle screen (never
@@ -2034,19 +2031,15 @@ mod tests {
         assert_eq!(app.current_zone, None, "disabled zones paint no zone");
     }
 
-    /// `v` switches views for the run only and never writes `tui.view_mode`; the start
-    /// view comes from the setting, and disabled zones pin the view to BPM+RR.
+    /// `v` switches views and persists the choice to `tui.view_mode`; disabled zones
+    /// pin the view to BPM+RR and make `v` inert.
     #[test]
-    fn view_toggle_is_session_only_and_disabled_zones_pin_the_view() {
+    fn view_toggle_persists_and_disabled_zones_pin_the_view() {
         let mut app = build_test_app("view-toggle");
         assert_eq!(
             app.effective_view(),
             ViewMode::BpmRr,
             "the default start view"
-        );
-        assert_eq!(
-            app.view_override, None,
-            "no override yet, the setting decides"
         );
 
         app.settings.tui.view_mode = ViewMode::Zones;
@@ -2058,6 +2051,12 @@ mod tests {
 
         app.toggle_zone_view();
         assert_eq!(app.effective_view(), ViewMode::BpmRr, "`v` switches back");
+        assert_eq!(
+            app.settings.tui.view_mode,
+            ViewMode::BpmRr,
+            "`v` persists the choice"
+        );
+
         app.toggle_zone_view();
         assert_eq!(
             app.effective_view(),
@@ -2067,20 +2066,21 @@ mod tests {
         assert_eq!(
             app.settings.tui.view_mode,
             ViewMode::Zones,
-            "the quick toggle never changes the persisted start view"
+            "`v` persists the choice"
         );
 
         app.settings.zones.enabled = false;
         assert_eq!(
             app.effective_view(),
             ViewMode::BpmRr,
-            "disabled zones pin the view even over an active override"
+            "disabled zones pin the view to BPM+RR"
         );
+        let view_before = app.settings.tui.view_mode;
         app.toggle_zone_view();
         assert_eq!(
-            app.view_override,
-            Some(ViewMode::Zones),
-            "`v` is inert while zones are disabled: the override stays as it was"
+            app.settings.tui.view_mode,
+            view_before,
+            "`v` is inert while zones are disabled"
         );
     }
 }
