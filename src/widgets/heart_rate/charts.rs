@@ -36,8 +36,8 @@ fn legend_rect(width: u16, height: u16, graph_area: Rect) -> Rect {
     }
 }
 
-fn bpm_rr_legend(chart_type: &ChartType, graph_area: Rect) -> (Paragraph<'_>, Rect) {
-    let text = match chart_type {
+fn bpm_rr_legend(chart_type: &ChartType, graph_area: Rect, app: &App) -> (Paragraph<'static>, Rect) {
+    let mut text: Vec<Line<'static>> = match chart_type {
         ChartType::Combined => {
             vec![
                 line![span!(theme::FG_CHART_BPM; "BPM")],
@@ -51,6 +51,27 @@ fn bpm_rr_legend(chart_type: &ChartType, graph_area: Rect) -> (Paragraph<'_>, Re
             vec![line![span!(theme::FG_CHART_RR; "RR")]]
         }
     };
+
+    // Prepend zone rows when bands are enabled (not in RR-only mode) — they are wider,
+    // so they go first.
+    if app.settings.zones.enabled && !matches!(chart_type, ChartType::Rr) {
+        let bounds = Boundaries::from_max_bpm(app.settings.zones.max_bpm);
+        let pal = palette(app.settings.zones.theme.index());
+        let ranges = crate::widgets::zone_view::zone_chart::zone_ranges(bounds, app.settings.zones.max_bpm);
+        let mut zone_lines: Vec<Line<'static>> = [crate::zones::Zone::Z1, crate::zones::Zone::Z2, crate::zones::Zone::Z3, crate::zones::Zone::Z4, crate::zones::Zone::Z5]
+            .into_iter()
+            .enumerate()
+            .map(|(i, zone)| {
+                let (low, high) = ranges[i];
+                Line::from(ratatui::text::Span::styled(
+                    format!("{} [{}-{}]", zone.name(), low, high),
+                    ratatui::style::Style::default().fg(pal[i]),
+                ))
+            })
+            .collect();
+        text = zone_lines.into_iter().chain(text).collect();
+    }
+
     let max_line_length = text.iter().map(Line::width).max().unwrap_or_default();
 
     let legend_area = legend_rect(max_line_length as u16, text.len() as u16, graph_area);
@@ -255,19 +276,10 @@ pub fn render_combined_chart(f: &mut Frame, area: Rect, app: &App, mut chart_typ
         let buffer = f.buffer_mut();
         paint_zone_bands(buffer, plot, &bands);
 
-        // Zone legend in the top-right corner, same as the zone view screen.
-        let (legend, legend_area) = crate::widgets::zone_view::zone_chart::zone_legend(
-            area,
-            bounds,
-            app.settings.zones.max_bpm,
-            app.settings.zones.theme,
-        );
-        f.render_widget(Clear, legend_area);
-        f.render_widget(legend, legend_area);
     }
     // Temporarily making our own legend while we wait for Ratatui issue #1290 (https://github.com/ratatui-org/ratatui/issues/1290)
     // to allow us to change order of legend elements
-    let (legend, legend_area) = bpm_rr_legend(&chart_type, area);
+    let (legend, legend_area) = bpm_rr_legend(&chart_type, area, app);
     f.render_widget(Clear, legend_area);
     f.render_widget(legend, legend_area);
 }
@@ -282,7 +294,8 @@ mod tests {
     /// each horizontal side.
     #[test]
     fn legend_labels_keep_padding_from_the_border() {
-        let (legend, area) = bpm_rr_legend(&ChartType::Bpm, Rect::new(0, 0, 60, 20));
+        let app = test_app(false);
+        let (legend, area) = bpm_rr_legend(&ChartType::Bpm, Rect::new(0, 0, 60, 20), &app);
         let mut buffer = Buffer::empty(area);
         legend.render(area, &mut buffer);
 
@@ -314,7 +327,8 @@ mod tests {
     /// longer `BPM` label, and keeps the padding.
     #[test]
     fn combined_legend_keeps_padding_around_both_labels() {
-        let (legend, area) = bpm_rr_legend(&ChartType::Combined, Rect::new(0, 0, 60, 20));
+        let app = test_app(false);
+        let (legend, area) = bpm_rr_legend(&ChartType::Combined, Rect::new(0, 0, 60, 20), &app);
         let mut buffer = Buffer::empty(area);
         legend.render(area, &mut buffer);
 

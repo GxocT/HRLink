@@ -53,7 +53,7 @@ const fn boundary_start(boundary: f64) -> u16 {
 /// The whole-BPM range each zone covers, in Z1..Z5 order: every zone starts at its own
 /// boundary and ends one BPM before the next zone starts, Z1 starts at 0 and Z5 ends at
 /// the configured maximum.
-const fn zone_ranges(boundaries: Boundaries, max_bpm: u16) -> [(u16, u16); 5] {
+pub const fn zone_ranges(boundaries: Boundaries, max_bpm: u16) -> [(u16, u16); 5] {
     let bounds = boundaries.lower_bounds();
     let starts = [
         0,
