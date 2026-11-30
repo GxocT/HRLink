@@ -121,12 +121,13 @@ impl Widget for ZoneChart<'_> {
 
         // The tick labels reuse the dashboard BPM tick shape: one blank off the border,
         // the number padded to three columns, one blank before the axis column. Each
-        // number is painted in the color of the zone it falls into.
+        // number is painted in the dim (brightest) palette's zone color for readability.
+        let dim_pal = dim_palette();
         let labels: Vec<Line> = [self.y_low, self.y_mid, self.y_high]
             .into_iter()
             .map(|bpm| {
                 let style = (
-                    palette[self.boundaries.zone_of(bpm).index()],
+                    dim_pal[self.boundaries.zone_of(bpm).index()],
                     Modifier::BOLD,
                 );
                 Line::from(span!(style; format!(" {:<3} ", bpm)))
