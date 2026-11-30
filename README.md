@@ -11,13 +11,10 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 - 📡 HTTP endpoint serving the current BPM — poll it from any client, no extra scripts
 - 📝 `bpm` and `rr` files, one value each — perfect for an OBS Text Source
 - 📈 Terminal UI: live BPM, RR interval, battery, session high/low, BPM/RR charts
-- 🎚️ Heart-rate zones: a second screen keeps the same readout table, paints its BPM cell
-  in the current zone's color and colors the BPM chart and its BPM scale by zone, with a
-  vertical legend naming each zone's BPM range (bounds at 60/70/80/90 % of `max_bpm`)
-- ⌨️ Quick keys on the BPM+RR screen: `r` shows/hides the RR chart (the BPM chart is
-  always visible), `z` toggles the zone background bands, `t` cycles the four zone
-  palettes — all session-only, the saved config is untouched. `v` switches between the
-  BPM+RR and zones views and saves the choice as the start view (`tui.view_mode`)
+- 🎚️ Heart-rate zones: a second screen with the BPM cell and chart colored by zone
+  (bounds at 60/70/80/90 % of `max_bpm`) and a legend naming each zone's range
+- ⌨️ Quick keys: `r` toggles the RR chart, `z` the zone background bands, `t` the zone
+  palette (session-only); `v` switches the view and saves it as the start view
 - 📊 Session average and last-2-minute average shown next to the session high/low
 - 🔁 Quick reconnect to the saved device on startup
 - 🧪 Dummy mode — test the outputs without owning a sensor
