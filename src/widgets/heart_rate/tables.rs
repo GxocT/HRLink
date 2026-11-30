@@ -11,7 +11,7 @@ use crate::{
     app::App,
     heart_rate::BatteryLevel,
     widgets::theme,
-    zones::{Zone, classic_palette},
+    zones::{Zone, classic_palette, palette},
 };
 
 use ratatui_macros::line;
@@ -34,7 +34,7 @@ fn dashboard_table(app: &App) -> Table<'static> {
 
 fn zone_table(app: &App) -> Table<'static> {
     let zone = app.current_zone.unwrap_or(Zone::Z1);
-    status_table(app, false, Some(classic_palette()[zone.index()]))
+    status_table(app, false, Some(palette(app.settings.zones.theme.index())[zone.index()]))
 }
 
 /// `bpm_color` paints the Heart Rate cell: `None` keeps the table's plain foreground.

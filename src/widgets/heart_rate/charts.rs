@@ -1,7 +1,7 @@
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Modifier, Style, Stylize},
+    style::{Color, Modifier, Style, Stylize},
     symbols,
     text::Line,
     widgets::{Axis, Block, Borders, Chart, Clear, Dataset, GraphType, Padding, Paragraph, Wrap},
@@ -13,7 +13,7 @@ use crate::{
     app::App,
     widgets::heart_rate_display::{CHART_BPM_MAX_ELEMENTS, CHART_RR_MAX_ELEMENTS},
     widgets::theme,
-    zones::{Boundaries, classic_palette},
+    zones::{Boundaries, classic_palette, palette},
 };
 
 pub enum ChartType {
@@ -111,8 +111,13 @@ struct ZoneBand {
 
 /// Compute one band per zone whose BPM range intersects `[y_low, y_high]`.
 /// Rows are in terminal coordinates (Y grows downward, BPM grows upward).
-fn zone_bands(y_low: f64, y_high: f64, boundaries: &Boundaries, plot_height: u16) -> Vec<ZoneBand> {
-    let palette = classic_palette();
+fn zone_bands(
+    y_low: f64,
+    y_high: f64,
+    boundaries: &Boundaries,
+    plot_height: u16,
+    palette: &[Color; 5],
+) -> Vec<ZoneBand> {
     let bounds = boundaries.lower_bounds();
     let mut bands = Vec::new();
 
@@ -245,7 +250,8 @@ pub fn render_combined_chart(f: &mut Frame, area: Rect, app: &App, mut chart_typ
             ChartType::Rr => unreachable!(),
         };
         let plot = plot_area(area, label_width);
-        let bands = zone_bands(bpm_bounds[0], bpm_bounds[1], &bounds, plot.height);
+        let pal = palette(app.settings.zones.theme.index());
+        let bands = zone_bands(bpm_bounds[0], bpm_bounds[1], &bounds, plot.height, &pal);
         let buffer = f.buffer_mut();
         paint_zone_bands(buffer, plot, &bands);
     }
@@ -389,14 +395,13 @@ mod tests {
         // Z3: 126..144
         // Z4: 144..160 (clipped, Z4 upper is 162)
         // Z5: 162..∞ — outside window, skipped
-        let bands = zone_bands(90.0, 160.0, &boundaries, 10);
+        let pal = classic_palette();
+        let bands = zone_bands(90.0, 160.0, &boundaries, 10, &pal);
         assert_eq!(bands.len(), 4, "Z1 clipped, Z2, Z3, Z4");
-
-        let palette = classic_palette();
-        assert_eq!(bands[0].color, palette[0], "Z1 gray");
-        assert_eq!(bands[1].color, palette[1], "Z2 blue");
-        assert_eq!(bands[2].color, palette[2], "Z3 green");
-        assert_eq!(bands[3].color, palette[3], "Z4 orange");
+        assert_eq!(bands[0].color, pal[0], "Z1 gray");
+        assert_eq!(bands[1].color, pal[1], "Z2 blue");
+        assert_eq!(bands[2].color, pal[2], "Z3 green");
+        assert_eq!(bands[3].color, pal[3], "Z4 orange");
 
         // Z4 is the top band: row_top should be 0 (bpm=160 maps to row 0)
         assert_eq!(bands[3].row_top, 0);
@@ -424,17 +429,16 @@ mod tests {
         let area = Rect::new(0, 0, 20, 10);
         let plot = plot_area(area, 5);
         let boundaries = Boundaries::from_max_bpm(180);
-        let bands = zone_bands(90.0, 160.0, &boundaries, plot.height);
+        let pal = classic_palette();
+        let bands = zone_bands(90.0, 160.0, &boundaries, plot.height, &pal);
 
         let mut buffer = Buffer::empty(area);
         paint_zone_bands(&mut buffer, plot, &bands);
-
-        let palette = classic_palette();
         // Check a cell in the Z3 band (index 2)
         let z3 = &bands[2];
         let mid_row = plot.y + (z3.row_top + z3.row_bottom) / 2;
         let mid_col = plot.x + plot.width / 2;
-        assert_eq!(buffer[(mid_col, mid_row)].bg, palette[2], "Z3 band bg is green");
+        assert_eq!(buffer[(mid_col, mid_row)].bg, pal[2], "Z3 band bg is green");
 
         // A cell outside the plot area (in the label column) should be untouched
         let label_col = area.x + 1;
@@ -469,10 +473,10 @@ mod tests {
             .expect("rendering");
         let buffer = frame.buffer;
 
-        let palette = classic_palette();
+        let pal = classic_palette();
         let boundaries = Boundaries::from_max_bpm(180);
         let plot = plot_area(Rect::new(0, 0, 60, 20), 5);
-        let bands = zone_bands(90.0, 160.0, &boundaries, plot.height);
+        let bands = zone_bands(90.0, 160.0, &boundaries, plot.height, &pal);
 
         // Z2 band (index 1): check a cell in its row range (use a column unlikely
         // to have a data point so the chart doesn't overwrite the bg)
@@ -481,7 +485,7 @@ mod tests {
         let col = plot.x + plot.width - 2;
         assert_eq!(
             buffer[(col, row)].bg,
-            palette[1],
+            pal[1],
             "Z2 band cell has blue background"
         );
 
@@ -491,7 +495,7 @@ mod tests {
         let col4 = plot.x + 5;
         assert_eq!(
             buffer[(col4, row4)].bg,
-            palette[3],
+            pal[3],
             "Z4 band cell has orange background"
         );
     }

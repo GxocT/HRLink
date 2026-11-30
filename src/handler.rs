@@ -91,6 +91,9 @@ pub fn handle_key_events(app: &mut App, key_event: KeyEvent) {
         KeyCode::Char('z') if app.is_on_dashboard() => {
             app.toggle_zone_bg();
         }
+        KeyCode::Char('t') if app.is_on_dashboard() && app.settings.zones.enabled => {
+            app.cycle_zone_theme();
+        }
         KeyCode::Char('v') if app.is_on_dashboard() => {
             app.toggle_zone_view();
         }

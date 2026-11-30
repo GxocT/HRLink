@@ -120,6 +120,45 @@ pub struct DummySettings {
 pub enum ZoneTheme {
     #[default]
     Classic,
+    Dim,
+    Darker,
+    Darkest,
+    Ghost,
+}
+
+impl ZoneTheme {
+    /// The next theme in the cycle (wraps around).
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Classic => Self::Dim,
+            Self::Dim => Self::Darker,
+            Self::Darker => Self::Darkest,
+            Self::Darkest => Self::Ghost,
+            Self::Ghost => Self::Classic,
+        }
+    }
+
+    /// The zero-based index used to look up the palette.
+    pub const fn index(self) -> u8 {
+        match self {
+            Self::Classic => 0,
+            Self::Dim => 1,
+            Self::Darker => 2,
+            Self::Darkest => 3,
+            Self::Ghost => 4,
+        }
+    }
+
+    /// The display name shown in the hint line.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Dim => "dim",
+            Self::Darker => "darker",
+            Self::Darkest => "darkest",
+            Self::Ghost => "ghost",
+        }
+    }
 }
 
 impl<'de> serde::Deserialize<'de> for ZoneTheme {
@@ -130,7 +169,14 @@ impl<'de> serde::Deserialize<'de> for ZoneTheme {
         let value = <String as serde::Deserialize>::deserialize(deserializer)?;
         match value.as_str() {
             "classic" => Ok(Self::Classic),
-            other => Err(serde::de::Error::unknown_variant(other, &["classic"])),
+            "dim" => Ok(Self::Dim),
+            "darker" => Ok(Self::Darker),
+            "darkest" => Ok(Self::Darkest),
+            "ghost" => Ok(Self::Ghost),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["classic", "dim", "darker", "darkest", "ghost"],
+            )),
         }
     }
 }
@@ -140,7 +186,7 @@ impl serde::Serialize for ZoneTheme {
     where
         S: serde::Serializer,
     {
-        serializer.serialize_str("classic")
+        serializer.serialize_str(self.name())
     }
 }
 

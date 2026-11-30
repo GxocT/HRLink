@@ -8,9 +8,9 @@ use ratatui::{
 
 use crate::{
     app::{App, SETTINGS_ROW_HTTP_URL, SETTINGS_ROW_ZONES_MAX_BPM, SettingsDraft},
-    settings::ZONE_MAX_BPM_RANGE,
+    settings::{ZONE_MAX_BPM_RANGE, ZoneTheme},
     widgets::theme,
-    zones::{Boundaries, Zone, classic_palette},
+    zones::{Boundaries, Zone, classic_palette, palette},
 };
 
 /// The editable settings slice: each row is `(key, current value, is toggle)`, in the
@@ -68,7 +68,7 @@ fn preview_max_bpm(max_field_open: bool, typed: &str, draft_max: u16) -> u16 {
 /// The preview's two lines: the four computed zone boundaries of the shown maximum,
 /// then the five zone colors as named swatches. The preview is display only: no row
 /// activates it.
-fn preview_lines(max_bpm: u16) -> Vec<Line<'static>> {
+fn preview_lines(max_bpm: u16, zone_theme: ZoneTheme) -> Vec<Line<'static>> {
     let boundaries = Boundaries::from_max_bpm(max_bpm);
     let bounds_text = boundaries
         .lower_bounds()
@@ -81,7 +81,7 @@ fn preview_lines(max_bpm: u16) -> Vec<Line<'static>> {
         Span::raw(bounds_text),
     ]);
 
-    let palette = classic_palette();
+    let palette = palette(zone_theme.index());
     let mut swatches: Vec<Span<'static>> = vec![Span::styled(
         "colors: ",
         Style::default().fg(theme::FG_MUTED),
@@ -145,7 +145,7 @@ pub fn render_settings(app: &mut App, f: &mut Frame, area: Rect) {
         app.settings_input.value(),
         draft.zones_max_bpm,
     );
-    let preview = Paragraph::new(preview_lines(preview_max))
+    let preview = Paragraph::new(preview_lines(preview_max, app.settings.zones.theme))
         .block(
             Block::default()
                 .borders(Borders::ALL)
@@ -291,7 +291,7 @@ mod tests {
     /// zone colors, each swatch painted in its palette color.
     #[test]
     fn the_preview_names_boundaries_and_five_zone_swatches() {
-        let lines = preview_lines(180);
+        let lines = preview_lines(180, ZoneTheme::Classic);
         let text: String = lines
             .iter()
             .map(|line| {

@@ -21,7 +21,10 @@ use ratatui_macros::span;
 use crate::app::App;
 use crate::widgets::heart_rate_display::CHART_BPM_MAX_ELEMENTS;
 use crate::widgets::theme;
-use crate::zones::{Boundaries, Zone, classic_palette};
+use crate::{
+    settings::ZoneTheme,
+    zones::{Boundaries, Zone, classic_palette, palette},
+};
 
 /// The maximal stretches of adjacent samples whose segments all paint the same zone, in
 /// draw order, each with the zone it paints. Consecutive runs share their boundary
@@ -78,6 +81,7 @@ pub struct ZoneChart<'a> {
     y_mid: f64,
     y_high: f64,
     boundaries: Boundaries,
+    theme: ZoneTheme,
 }
 
 impl<'a> ZoneChart<'a> {
@@ -87,6 +91,7 @@ impl<'a> ZoneChart<'a> {
         dataset: &'a [(f64, f64)],
         y_ticks: (f64, f64, f64),
         boundaries: Boundaries,
+        theme: ZoneTheme,
     ) -> Self {
         Self {
             dataset,
@@ -94,13 +99,14 @@ impl<'a> ZoneChart<'a> {
             y_mid: y_ticks.1,
             y_high: y_ticks.2,
             boundaries,
+            theme,
         }
     }
 }
 
 impl Widget for ZoneChart<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let palette = classic_palette();
+        let palette = palette(self.theme.index());
         let runs = zone_runs(self.dataset, self.boundaries);
         let datasets: Vec<Dataset> = runs
             .iter()
@@ -154,8 +160,9 @@ fn zone_legend(
     chart_area: Rect,
     boundaries: Boundaries,
     max_bpm: u16,
+    theme: ZoneTheme,
 ) -> (Paragraph<'static>, Rect) {
-    let palette = classic_palette();
+    let palette = palette(theme.index());
     let labels: Vec<Line<'static>> = [Zone::Z1, Zone::Z2, Zone::Z3, Zone::Z4, Zone::Z5]
         .into_iter()
         .zip(zone_ranges(boundaries, max_bpm))
@@ -194,13 +201,15 @@ fn zone_legend(
 /// and the Z1..Z5 popup naming each zone's BPM range.
 pub fn render_zone_chart(f: &mut Frame, area: Rect, app: &App) {
     let boundaries = Boundaries::from_max_bpm(app.settings.zones.max_bpm);
+    let theme = app.settings.zones.theme;
     let chart = ZoneChart::new(
         &app.bpm_dataset,
         (app.chart_low_bpm, app.chart_mid_bpm, app.chart_high_bpm),
         boundaries,
+        theme,
     );
     f.render_widget(chart, area);
-    let (legend, legend_area) = zone_legend(area, boundaries, app.settings.zones.max_bpm);
+    let (legend, legend_area) = zone_legend(area, boundaries, app.settings.zones.max_bpm, theme);
     f.render_widget(Clear, legend_area);
     f.render_widget(legend, legend_area);
 }
@@ -278,10 +287,10 @@ mod tests {
     #[test]
     fn the_chart_shows_bpm_ticks_and_the_zone_legend() {
         let dataset = [(0.0, 100.0), (1.0, 105.0), (2.0, 130.0)];
-        let chart = ZoneChart::new(&dataset, (100.0, 115.0, 130.0), boundaries_180());
+        let chart = ZoneChart::new(&dataset, (100.0, 115.0, 130.0), boundaries_180(), ZoneTheme::Classic);
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
         chart.render(buf.area, &mut buf);
-        let (legend, legend_area) = zone_legend(buf.area, boundaries_180(), 180);
+        let (legend, legend_area) = zone_legend(buf.area, boundaries_180(), 180, ZoneTheme::Classic);
         Clear.render(legend_area, &mut buf);
         legend.render(legend_area, &mut buf);
 
@@ -396,7 +405,7 @@ mod tests {
     /// and labels but paints no series.
     #[test]
     fn no_readings_means_an_empty_chart() {
-        let chart = ZoneChart::new(&[], (0.0, 0.0, 0.0), boundaries_180());
+        let chart = ZoneChart::new(&[], (0.0, 0.0, 0.0), boundaries_180(), ZoneTheme::Classic);
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
         chart.render(buf.area, &mut buf);
         let content = buffer_content(&buf);

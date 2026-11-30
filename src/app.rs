@@ -752,6 +752,11 @@ impl App {
         self.settings.zones.enabled = !self.settings.zones.enabled;
     }
 
+    /// The `t` key: cycle the zone color palette to the next one.
+    pub const fn cycle_zone_theme(&mut self) {
+        self.settings.zones.theme = self.settings.zones.theme.next();
+    }
+
     /// Re-derives the painted zone from the latest reading and the `[zones]` settings.
     /// While zones are disabled there is no zone to paint, so the value is `None` and the
     /// zone view stays unreachable. Called on every accepted reading and whenever the

@@ -104,6 +104,75 @@ pub const fn classic_palette() -> [Color; 5] {
     ]
 }
 
+/// Dim palette: muted versions of the classic hues, suited to dark backgrounds.
+pub const fn dim_palette() -> [Color; 5] {
+    [
+        Color::Rgb(0x4a, 0x4a, 0x4a),
+        Color::Rgb(0x4a, 0x6a, 0x7a),
+        Color::Rgb(0x4a, 0x6a, 0x4a),
+        Color::Rgb(0x6a, 0x5a, 0x3a),
+        Color::Rgb(0x6a, 0x4a, 0x4a),
+    ]
+}
+
+/// Darker palette: one step darker than dim.
+pub const fn darker_palette() -> [Color; 5] {
+    [
+        Color::Rgb(0x3a, 0x3a, 0x3a),
+        Color::Rgb(0x3a, 0x5a, 0x6a),
+        Color::Rgb(0x3a, 0x5a, 0x3a),
+        Color::Rgb(0x5a, 0x4a, 0x2a),
+        Color::Rgb(0x5a, 0x3a, 0x3a),
+    ]
+}
+
+/// Darkest palette: very dark, barely visible bands.
+pub const fn darkest_palette() -> [Color; 5] {
+    [
+        Color::Rgb(0x2a, 0x2a, 0x2a),
+        Color::Rgb(0x2a, 0x4a, 0x5a),
+        Color::Rgb(0x2a, 0x4a, 0x2a),
+        Color::Rgb(0x4a, 0x3a, 0x1a),
+        Color::Rgb(0x4a, 0x2a, 0x2a),
+    ]
+}
+
+/// Ghost palette: the faintest, a subtle hint of color.
+pub const fn ghost_palette() -> [Color; 5] {
+    [
+        Color::Rgb(0x22, 0x22, 0x22),
+        Color::Rgb(0x22, 0x3a, 0x4a),
+        Color::Rgb(0x22, 0x3a, 0x22),
+        Color::Rgb(0x3a, 0x2a, 0x12),
+        Color::Rgb(0x3a, 0x22, 0x22),
+    ]
+}
+
+/// Number of available zone palettes.
+pub const PALETTE_COUNT: usize = 5;
+
+/// The palette selected by `theme` index (0 = classic … 4 = ghost).
+pub fn palette(theme: u8) -> [Color; 5] {
+    match theme {
+        0 => classic_palette(),
+        1 => dim_palette(),
+        2 => darker_palette(),
+        3 => darkest_palette(),
+        _ => ghost_palette(),
+    }
+}
+
+/// The display name of the palette at `theme` index.
+pub const fn palette_name(theme: u8) -> &'static str {
+    match theme {
+        0 => "classic",
+        1 => "dim",
+        2 => "darker",
+        3 => "darkest",
+        _ => "ghost",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
