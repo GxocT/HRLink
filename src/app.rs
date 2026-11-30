@@ -129,7 +129,6 @@ pub struct SettingsDraft {
     pub http_enabled: bool,
     pub http_url: String,
     pub session_stats_use_12hr: bool,
-    pub chart_bpm_enabled: bool,
     pub chart_rr_enabled: bool,
     pub charts_combine: bool,
     pub chart_rr_clamp_high: bool,
@@ -794,7 +793,6 @@ impl App {
             http_enabled: self.settings.http.enabled,
             http_url: self.settings.http.url.clone(),
             session_stats_use_12hr: tui.session_stats_use_12hr,
-            chart_bpm_enabled: tui.chart_bpm_enabled,
             chart_rr_enabled: tui.chart_rr_enabled,
             charts_combine: tui.charts_combine,
             chart_rr_clamp_high: tui.chart_rr_clamp_high,
@@ -944,7 +942,6 @@ impl App {
         self.settings.http.url = draft.http_url;
         let tui = &mut self.settings.tui;
         tui.session_stats_use_12hr = draft.session_stats_use_12hr;
-        tui.chart_bpm_enabled = draft.chart_bpm_enabled;
         tui.chart_rr_enabled = draft.chart_rr_enabled;
         tui.charts_combine = draft.charts_combine;
         tui.chart_rr_clamp_high = draft.chart_rr_clamp_high;
@@ -1059,7 +1056,10 @@ impl App {
     }
 
     fn update_chart_data(&mut self) {
-        let bpm_enabled = self.settings.tui.chart_bpm_enabled;
+        // The BPM chart is always visible, so `chart_bpm_enabled` (kept in the settings
+        // struct for config backward-compatibility) is ignored here as well: the BPM
+        // dataset is always built, and RR normalization for the combined chart depends
+        // only on `charts_combine`.
         let rr_enabled = self.settings.tui.chart_rr_enabled;
         let combine = self.settings.tui.charts_combine;
         if rr_enabled {
@@ -1069,7 +1069,7 @@ impl App {
                 .rev()
                 .enumerate()
                 .map(|(i, &x)| {
-                    if bpm_enabled && combine {
+                    if combine {
                         let normalized = x
                             .algebraic_sub(self.chart_low_rr)
                             .algebraic_div(self.chart_high_rr.algebraic_sub(self.chart_low_rr));
@@ -1084,15 +1084,13 @@ impl App {
                 .collect();
         }
 
-        if bpm_enabled {
-            self.bpm_dataset = self
-                .heart_rate_history
-                .iter()
-                .rev()
-                .enumerate()
-                .map(|(i, &x)| (i as f64, x))
-                .collect();
-        }
+        self.bpm_dataset = self
+            .heart_rate_history
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, &x)| (i as f64, x))
+            .collect();
     }
 
     pub fn append_to_history(&mut self, hr_data: &HeartRateStatus) {

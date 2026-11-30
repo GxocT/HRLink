@@ -230,7 +230,6 @@ mod tests {
             http_enabled: true,
             http_url: "127.0.0.1:62151/bpm".to_string(),
             session_stats_use_12hr: false,
-            chart_bpm_enabled: true,
             chart_rr_enabled: false,
             charts_combine: true,
             chart_rr_clamp_high: false,
