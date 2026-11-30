@@ -14,10 +14,10 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 - 🎚️ Heart-rate zones: a second screen keeps the same readout table, paints its BPM cell
   in the current zone's color and colors the BPM chart and its BPM scale by zone, with a
   vertical legend naming each zone's BPM range (bounds at 60/70/80/90 % of `max_bpm`)
-- ⌨️ Quick `b` / `r` keys on the BPM+RR screen show/hide the BPM / RR charts (on the zones
-  screen they are neither hinted nor active), and `v` switches between the BPM+RR and
-  zones views
-  (all session-only, the saved config is untouched)
+- ⌨️ Quick keys on the BPM+RR screen: `r` shows/hides the RR chart (the BPM chart is
+  always visible), `z` toggles the zone background bands, `t` cycles the four zone
+  palettes — all session-only, the saved config is untouched. `v` switches between the
+  BPM+RR and zones views and saves the choice as the start view (`tui.view_mode`)
 - 📊 Session average and last-2-minute average shown next to the session high/low
 - 🔁 Quick reconnect to the saved device on startup
 - 🧪 Dummy mode — test the outputs without owning a sensor
@@ -32,7 +32,10 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 ## ⚙️ Configuration
 
 `hrlink.toml` sits next to the executable (always for `portable` builds) or in
-`%APPDATA%\hrlink\`. Unknown sections or keys are rejected at load.
+`%APPDATA%\hrlink\`. A configuration that fails validation (unknown sections or keys,
+out-of-range values, removed legacy keys) does not stop the app: a warning naming the
+problem is logged, the app starts with its built-in defaults, and the file is rewritten
+with the defaults (skipped with `-n/--no_save`).
 
 | Key | Default | What it does |
 | --- | --- | --- |
@@ -57,7 +60,7 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 | `tui.chart_rr_max` | `2.0` | RR chart scale maximum, in seconds |
 | `tui.chart_rr_clamp_high` / `tui.chart_rr_clamp_low` | `true` / `false` | clamp RR values to the chart scale |
 | `tui.view_mode` | `bpm_rr` | which dashboard view a run starts with: `bpm_rr` or `zones` |
-| `zones.enabled` | `true` | show the zones view (`v`) |
+| `zones.enabled` | `true` | compute the current zone and paint the zone background bands in the BPM+RR chart (`z` toggles the bands, session-only); the zones view stays reachable via `v` either way |
 | `zones.max_bpm` | `190` | your maximum BPM (100-250); zone bounds sit at 60/70/80/90 % of it |
 | `zones.theme` | `dim` | zone color theme: `dim`, `darker`, `darkest`, `ghost` (cycle with `t`) |
 
