@@ -23,7 +23,7 @@ use crate::widgets::heart_rate_display::CHART_BPM_MAX_ELEMENTS;
 use crate::widgets::theme;
 use crate::{
     settings::ZoneTheme,
-    zones::{Boundaries, Zone, dim_palette, palette},
+    zones::{Boundaries, Zone, palette},
 };
 
 /// The maximal stretches of adjacent samples whose segments all paint the same zone, in
@@ -217,6 +217,7 @@ pub fn render_zone_chart(f: &mut Frame, area: Rect, app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::zones::dim_palette;
     use ratatui::buffer::Buffer;
     use ratatui::style::Color;
     use ratatui::widgets::Widget;

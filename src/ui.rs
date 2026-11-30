@@ -74,7 +74,6 @@ pub fn render(app: &mut App, f: &mut Frame) {
                     app.settings.tui.chart_rr_enabled,
                     Some(app.effective_view()),
                     app.settings.zones.enabled,
-                    app.settings.zones.theme,
                 ),
                 hint_area,
             );

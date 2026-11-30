@@ -36,41 +36,26 @@ fn legend_rect(width: u16, height: u16, graph_area: Rect) -> Rect {
     }
 }
 
-fn bpm_rr_legend(chart_type: &ChartType, graph_area: Rect, app: &App) -> (Paragraph<'static>, Rect) {
-    let mut text: Vec<Line<'static>> = match chart_type {
-        ChartType::Combined => {
-            vec![
-                line![span!(theme::FG_CHART_BPM; "BPM")],
-                line![span!(theme::FG_CHART_RR; "RR")],
-            ]
-        }
-        ChartType::Bpm => {
-            vec![line![span!(theme::FG_CHART_BPM; "BPM")]]
-        }
-        ChartType::Rr => {
-            vec![line![span!(theme::FG_CHART_RR; "RR")]]
-        }
-    };
-
-    // Prepend zone rows when bands are enabled (not in RR-only mode) — they are wider,
-    // so they go first.
-    if app.settings.zones.enabled && !matches!(chart_type, ChartType::Rr) {
-        let bounds = Boundaries::from_max_bpm(app.settings.zones.max_bpm);
-        let pal = palette(app.settings.zones.theme.index());
-        let ranges = crate::widgets::zone_view::zone_chart::zone_ranges(bounds, app.settings.zones.max_bpm);
-        let mut zone_lines: Vec<Line<'static>> = [crate::zones::Zone::Z1, crate::zones::Zone::Z2, crate::zones::Zone::Z3, crate::zones::Zone::Z4, crate::zones::Zone::Z5]
-            .into_iter()
-            .enumerate()
-            .map(|(i, zone)| {
-                let (low, high) = ranges[i];
-                Line::from(ratatui::text::Span::styled(
-                    format!("{} [{}-{}]", zone.name(), low, high),
-                    ratatui::style::Style::default().fg(pal[i]),
-                ))
-            })
-            .collect();
-        text = zone_lines.into_iter().chain(text).collect();
+/// Returns `None` when no legend should be shown (zones disabled or RR-only chart).
+/// Zone legend colors are always the brightest palette (`dim`) for readability.
+fn zone_legend_only(graph_area: Rect, app: &App) -> Option<(Paragraph<'static>, Rect)> {
+    if !app.settings.zones.enabled {
+        return None;
     }
+    let bounds = Boundaries::from_max_bpm(app.settings.zones.max_bpm);
+    let pal = dim_palette();
+    let ranges = crate::widgets::zone_view::zone_chart::zone_ranges(bounds, app.settings.zones.max_bpm);
+    let text: Vec<Line<'static>> = [crate::zones::Zone::Z1, crate::zones::Zone::Z2, crate::zones::Zone::Z3, crate::zones::Zone::Z4, crate::zones::Zone::Z5]
+        .into_iter()
+        .enumerate()
+        .map(|(i, zone)| {
+            let (low, high) = ranges[i];
+            Line::from(ratatui::text::Span::styled(
+                format!("{} [{}-{}]", zone.name(), low, high),
+                ratatui::style::Style::default().fg(pal[i]),
+            ))
+        })
+        .collect();
 
     let max_line_length = text.iter().map(Line::width).max().unwrap_or_default();
 
@@ -83,8 +68,7 @@ fn bpm_rr_legend(chart_type: &ChartType, graph_area: Rect, app: &App) -> (Paragr
                 .padding(Padding::horizontal(1)),
         )
         .wrap(Wrap { trim: true });
-    //f.render_widget(Clear, area);
-    (legend_block, legend_area)
+    Some((legend_block, legend_area))
 }
 
 /// One Y-axis tick label. Every mode keeps exactly one blank between the number and the
@@ -277,11 +261,10 @@ pub fn render_combined_chart(f: &mut Frame, area: Rect, app: &App, mut chart_typ
         paint_zone_bands(buffer, plot, &bands);
 
     }
-    // Temporarily making our own legend while we wait for Ratatui issue #1290 (https://github.com/ratatui-org/ratatui/issues/1290)
-    // to allow us to change order of legend elements
-    let (legend, legend_area) = bpm_rr_legend(&chart_type, area, app);
-    f.render_widget(Clear, legend_area);
-    f.render_widget(legend, legend_area);
+    if let Some((legend, legend_area)) = zone_legend_only(area, app) {
+        f.render_widget(Clear, legend_area);
+        f.render_widget(legend, legend_area);
+    }
 }
 
 #[cfg(test)]
@@ -293,76 +276,39 @@ mod tests {
     /// The legend box keeps one blank cell between its border and the label text on
     /// each horizontal side.
     #[test]
-    fn legend_labels_keep_padding_from_the_border() {
-        let app = test_app(false);
-        let (legend, area) = bpm_rr_legend(&ChartType::Bpm, Rect::new(0, 0, 60, 20), &app);
+    fn zone_legend_keeps_padding_from_the_border() {
+        let app = test_app(true);
+        let (legend, area) = zone_legend_only(Rect::new(0, 0, 60, 20), &app).unwrap();
         let mut buffer = Buffer::empty(area);
         legend.render(area, &mut buffer);
 
+        // Longest row is like "Z2 [108-125]" — 12 chars wide.
         assert_eq!(
-            area.width, 7,
-            "two border cells plus two padding cells around the 3-char label"
+            area.width, 16,
+            "two border + two padding + 12-char label"
         );
-        assert_eq!(buffer[(area.x, 2)].symbol(), "│", "left border");
+        // First content row is at area.y + 1 (one row below the top border).
+        let row = area.y + 1;
+        assert_eq!(buffer[(area.x, row)].symbol(), "│", "left border");
         assert_eq!(
-            buffer[(area.x + 1, 2)].symbol(),
+            buffer[(area.x + 1, row)].symbol(),
             " ",
             "the cell between the border and the label stays blank"
         );
         assert_eq!(
-            buffer[(area.x + 2, 2)].symbol(),
-            "B",
+            buffer[(area.x + 2, row)].symbol(),
+            "Z",
             "the label starts one cell in"
         );
-        assert_eq!(
-            buffer[(area.x + 4, 2)].symbol(),
-            "M",
-            "the label ends before the padding"
-        );
-        assert_eq!(buffer[(area.x + 5, 2)].symbol(), " ", "right padding");
-        assert_eq!(buffer[(area.x + 6, 2)].symbol(), "│", "right border");
     }
 
-    /// The combined legend names both series without brackets, sizes itself to the
-    /// longer `BPM` label, and keeps the padding.
     #[test]
-    fn combined_legend_keeps_padding_around_both_labels() {
+    fn zone_legend_absent_when_zones_disabled() {
         let app = test_app(false);
-        let (legend, area) = bpm_rr_legend(&ChartType::Combined, Rect::new(0, 0, 60, 20), &app);
-        let mut buffer = Buffer::empty(area);
-        legend.render(area, &mut buffer);
-
-        assert_eq!(
-            area.width, 7,
-            "three chars of label plus two border and two padding cells"
+        assert!(
+            zone_legend_only(Rect::new(0, 0, 60, 20), &app).is_none(),
+            "no legend when zones are disabled"
         );
-        assert_eq!(
-            buffer[(area.x + 1, 2)].symbol(),
-            " ",
-            "left padding on the BPM line"
-        );
-        assert_eq!(
-            buffer[(area.x + 2, 2)].symbol(),
-            "B",
-            "the BPM label starts one cell in"
-        );
-        assert_eq!(
-            buffer[(area.x + 1, 3)].symbol(),
-            " ",
-            "left padding on the RR line"
-        );
-        assert_eq!(
-            buffer[(area.x + 2, 3)].symbol(),
-            "R",
-            "the RR label starts one cell in"
-        );
-        assert_eq!(
-            buffer[(area.x + 3, 3)].symbol(),
-            "R",
-            "with no brackets around it"
-        );
-        assert_eq!(buffer[(area.x + 5, 3)].symbol(), " ", "right padding");
-        assert_eq!(buffer[(area.x + 6, 3)].symbol(), "│", "right border");
     }
 
     /// Tick label columns: exactly one blank at each horizontal edge in every mode,
@@ -485,7 +431,6 @@ mod tests {
         use crate::zones::Boundaries;
         use crate::widgets::heart_rate_display::tests::NullBackend;
         use ratatui::Terminal;
-        use ratatui::backend::Backend;
         use ratatui::layout::Size;
 
         let app = test_app(true);
@@ -528,7 +473,6 @@ mod tests {
     fn zone_background_disabled_no_bands() {
         use crate::widgets::heart_rate_display::tests::NullBackend;
         use ratatui::Terminal;
-        use ratatui::backend::Backend;
         use ratatui::layout::Size;
 
         let app = test_app(false);
@@ -556,7 +500,6 @@ mod tests {
     fn zone_legend_present_when_zones_enabled() {
         use crate::widgets::heart_rate_display::tests::NullBackend;
         use ratatui::Terminal;
-        use ratatui::backend::Backend;
         use ratatui::layout::Size;
 
         let app = test_app(true);
@@ -581,33 +524,6 @@ mod tests {
         assert!(
             text.contains("Z5"),
             "zone legend should show Z5 when zones are enabled"
-        );
-    }
-
-    #[test]
-    fn zone_legend_absent_when_zones_disabled() {
-        use crate::widgets::heart_rate_display::tests::NullBackend;
-        use ratatui::Terminal;
-        use ratatui::backend::Backend;
-        use ratatui::layout::Size;
-
-        let app = test_app(false);
-
-        let backend = NullBackend { size: Size::new(60, 20) };
-        let mut terminal = Terminal::new(backend).expect("null backend");
-        let frame = terminal
-            .draw(|f| render_combined_chart(f, Rect::new(0, 0, 60, 20), &app, ChartType::Bpm))
-            .expect("rendering");
-        let buffer = frame.buffer;
-
-        let content = buffer.content();
-        let text: String = content
-            .iter()
-            .map(|cell| cell.symbol().to_string())
-            .collect();
-        assert!(
-            !text.contains("Z1"),
-            "no zone legend when zones are disabled"
         );
     }
 }

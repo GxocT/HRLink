@@ -133,9 +133,6 @@ pub const fn ghost_palette() -> [Color; 5] {
     ]
 }
 
-/// Number of available zone palettes.
-pub const PALETTE_COUNT: usize = 4;
-
 /// The palette selected by `theme` index (0 = dim … 3 = ghost).
 pub fn palette(theme: u8) -> [Color; 5] {
     match theme {

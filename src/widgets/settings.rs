@@ -10,7 +10,7 @@ use crate::{
     app::{App, SETTINGS_ROW_HTTP_URL, SETTINGS_ROW_ZONES_MAX_BPM, SettingsDraft},
     settings::{ZONE_MAX_BPM_RANGE, ZoneTheme},
     widgets::theme,
-    zones::{Boundaries, Zone, dim_palette, palette},
+    zones::{Boundaries, Zone, palette},
 };
 
 /// The editable settings slice: each row is `(key, current value, is toggle)`, in the
@@ -228,6 +228,7 @@ pub fn render_settings_input(app: &App, f: &mut Frame, area: Rect) {
 mod tests {
     use super::*;
     use crate::app::SettingsDraft;
+    use crate::zones::dim_palette;
 
     fn sample_draft() -> SettingsDraft {
         SettingsDraft {
