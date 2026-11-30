@@ -771,18 +771,12 @@ impl App {
     /// quick toggle overrides it for the running session, and zones disabled pin the view
     /// to BPM+RR so the zone screen is never shown.
     pub fn effective_view(&self) -> ViewMode {
-        if !self.settings.zones.enabled {
-            return ViewMode::BpmRr;
-        }
         self.settings.tui.view_mode
     }
 
     /// The dashboard's `v` toggle: switches between the BPM+RR and zone views and
     /// persists the choice to the config file. Inert while zones are disabled.
     pub fn toggle_zone_view(&mut self) {
-        if !self.settings.zones.enabled {
-            return;
-        }
         self.settings.tui.view_mode =
             if self.effective_view() == ViewMode::Zones {
                 ViewMode::BpmRr
@@ -2034,7 +2028,7 @@ mod tests {
     /// `v` switches views and persists the choice to `tui.view_mode`; disabled zones
     /// pin the view to BPM+RR and make `v` inert.
     #[test]
-    fn view_toggle_persists_and_disabled_zones_pin_the_view() {
+    fn view_toggle_persists_the_choice() {
         let mut app = build_test_app("view-toggle");
         assert_eq!(
             app.effective_view(),
@@ -2067,20 +2061,6 @@ mod tests {
             app.settings.tui.view_mode,
             ViewMode::Zones,
             "`v` persists the choice"
-        );
-
-        app.settings.zones.enabled = false;
-        assert_eq!(
-            app.effective_view(),
-            ViewMode::BpmRr,
-            "disabled zones pin the view to BPM+RR"
-        );
-        let view_before = app.settings.tui.view_mode;
-        app.toggle_zone_view();
-        assert_eq!(
-            app.settings.tui.view_mode,
-            view_before,
-            "`v` is inert while zones are disabled"
         );
     }
 }

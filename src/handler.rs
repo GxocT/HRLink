@@ -172,20 +172,6 @@ mod tests {
             "`v` is inert over a popup"
         );
         app.error_message = None;
-
-        app.settings.zones.enabled = false;
-        let view_before_disabled = app.settings.tui.view_mode;
-        handle_key_events(&mut app, key(KeyCode::Char('v')));
-        assert_eq!(
-            app.settings.tui.view_mode,
-            view_before_disabled,
-            "`v` is inert while zones are disabled"
-        );
-        assert_eq!(
-            app.effective_view(),
-            ViewMode::BpmRr,
-            "disabled zones pin the view to BPM+RR"
-        );
     }
 
     /// 3.3: `o` opens the screen from the idle list, and the open screen owns the keys:
