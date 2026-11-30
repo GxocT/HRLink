@@ -5,7 +5,9 @@ use ratatui::{
 
 use crate::{
     app::App,
+    settings::ViewMode,
     widgets::heart_rate::{charts::ChartType, charts::render_combined_chart, tables::render_table},
+    widgets::zone_view::render_zone_view,
 };
 
 // TODO Ascii Heart Beat Animation
@@ -16,6 +18,14 @@ pub const CHART_BPM_VERT_MARGIN: f64 = 3.0;
 pub const CHART_RR_VERT_MARGIN: f64 = 0.1;
 
 pub fn heart_rate_display(app: &App, frame: &mut Frame, area: Rect) {
+    // The zone screen keeps the status table but replaces everything below it, so it
+    // takes the area as a whole; the effective view pins itself to BPM+RR whenever
+    // zones are disabled.
+    if app.effective_view() == ViewMode::Zones {
+        render_zone_view(frame, area, app);
+        return;
+    }
+
     let vertical = Layout::vertical([Constraint::Min(4), Constraint::Percentage(100)]);
     let horizontal_shared = Layout::horizontal([Constraint::Percentage(100)]);
     let horizontal_split =
@@ -224,5 +234,97 @@ mod tests {
         );
 
         app.stop_http();
+    }
+
+    /// The zone view takes the whole dashboard area: the dashboard's status table (minus
+    /// its RR column, its BPM cell painted by zone) above a zone-painted chart, and no RR
+    /// anywhere - no series, labels, or legend entries. The BPM+RR screen and its tests
+    /// are untouched on the way back.
+    #[test]
+    fn the_zone_view_replaces_the_dashboard_and_hides_rr() {
+        let mut app = dashboard_app("zone-view");
+        app.bpm_dataset = vec![(0.0, 100.0), (1.0, 110.0)];
+        app.rr_dataset = vec![(0.0, 0.5), (1.0, 1.5)];
+        app.chart_low_bpm = 100.0;
+        app.chart_mid_bpm = 110.0;
+        app.chart_high_bpm = 120.0;
+        app.settings.tui.view_mode = ViewMode::Zones;
+
+        let content = dashboard_content(&app);
+        assert_eq!(
+            content.matches("Heart Rate").count(),
+            1,
+            "only the status table names Heart Rate: the zone screen has no second \
+             zone block: {content:?}"
+        );
+        assert!(content.contains("Zones"), "the zone chart is drawn");
+        assert!(
+            content.contains("Z1 ["),
+            "the legend names the Z1 BPM range: {content:?}"
+        );
+        assert!(
+            content.contains("Most Recent Data"),
+            "the zone screen keeps the dashboard's status table"
+        );
+        for column in [
+            "Battery Level",
+            "Session High",
+            "Session Low",
+            "Session Avg",
+        ] {
+            assert!(
+                content.contains(column),
+                "the status table keeps the {column} column: {content:?}"
+            );
+        }
+        assert!(!content.contains("RR"), "no RR text anywhere: {content:?}");
+        assert!(
+            !content.contains("Histogram"),
+            "the BPM+RR charts are not drawn"
+        );
+        assert!(
+            !content.contains("0.5"),
+            "no RR values reach the zone view: {content:?}"
+        );
+
+        // The `v` toggle brings the BPM+RR screen back with its RR content intact.
+        app.toggle_zone_view();
+        let content = dashboard_content(&app);
+        assert!(
+            content.contains("RR"),
+            "the BPM+RR view keeps its RR series and labels"
+        );
+        assert!(
+            content.contains("RR (sec)"),
+            "the status table's RR column is back on the BPM+RR view"
+        );
+        assert!(
+            content.contains("Histogram"),
+            "the dashboard charts are back"
+        );
+    }
+
+    /// 6.4: activating the `tui.view_mode` row in the settings screen switches the
+    /// dashboard content from the next frame, with nothing restarted.
+    #[test]
+    fn activating_the_view_mode_row_switches_the_rendered_screen() {
+        use crate::app::SETTINGS_ROW_VIEW_MODE;
+        let mut app = dashboard_app("view-mode-row");
+        assert!(
+            dashboard_content(&app).contains("Histogram"),
+            "start on BPM+RR"
+        );
+
+        app.open_settings();
+        app.settings_state.select(Some(SETTINGS_ROW_VIEW_MODE));
+        app.activate_settings_row();
+        app.close_settings();
+
+        let content = dashboard_content(&app);
+        assert!(
+            content.contains("Zones"),
+            "the zone screen renders after the row"
+        );
+        assert!(!content.contains("Histogram"), "the BPM+RR charts are gone");
     }
 }

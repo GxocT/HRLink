@@ -11,7 +11,7 @@ use crate::errors::AppError;
 
 /// The only top-level sections this configuration accepts. Everything else in a config file
 /// is a load error, so a leftover upstream section is reported instead of silently dropped.
-const ACCEPTED_SECTIONS: [&str; 5] = ["ble", "http", "misc", "dummy", "tui"];
+const ACCEPTED_SECTIONS: [&str; 6] = ["ble", "http", "misc", "dummy", "tui", "zones"];
 
 /// The only address scheme this app serves. It is never part of a stored value; `http://`
 /// is what the UI and the dashboard display in front of the address.
@@ -30,6 +30,55 @@ pub struct MiscSettings {
     pub rr_file_path: String,
 }
 
+/// Which dashboard screen a run starts on. The session-only `v` override never
+/// touches this value.
+///
+/// Serde is implemented by hand: the `config` crate's enum deserializer only matches
+/// declared variant names, so a lowercase string value would never reach a renamed
+/// variant. Deserialising from a string also names the rejected value in the error.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ViewMode {
+    #[default]
+    BpmRr,
+    Zones,
+}
+
+impl ViewMode {
+    /// The stored spelling of this mode.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BpmRr => "bpm_rr",
+            Self::Zones => "zones",
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ViewMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = <String as serde::Deserialize>::deserialize(deserializer)?;
+        match value.as_str() {
+            "bpm_rr" => Ok(Self::BpmRr),
+            "zones" => Ok(Self::Zones),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["bpm_rr", "zones"],
+            )),
+        }
+    }
+}
+
+impl serde::Serialize for ViewMode {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct TuiSettings {
@@ -40,6 +89,7 @@ pub struct TuiSettings {
     pub chart_rr_clamp_high: bool,
     pub chart_rr_clamp_low: bool,
     pub charts_combine: bool,
+    pub view_mode: ViewMode,
 }
 
 #[derive(Debug, Deserialize, Serialize, Default)]
@@ -62,6 +112,49 @@ pub struct DummySettings {
     pub bpm_speed: f32,
     pub loops_before_dc: u16,
 }
+
+/// The zone color theme. `classic` is the only theme in this change; unknown values are
+/// load errors naming the value, so a future theme name never loads silently. The hand
+/// serde impls exist for the same `config`-crate enum reason as [`ViewMode`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ZoneTheme {
+    #[default]
+    Classic,
+}
+
+impl<'de> serde::Deserialize<'de> for ZoneTheme {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = <String as serde::Deserialize>::deserialize(deserializer)?;
+        match value.as_str() {
+            "classic" => Ok(Self::Classic),
+            other => Err(serde::de::Error::unknown_variant(other, &["classic"])),
+        }
+    }
+}
+
+impl serde::Serialize for ZoneTheme {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str("classic")
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ZoneSettings {
+    pub enabled: bool,
+    pub max_bpm: u16,
+    pub theme: ZoneTheme,
+}
+
+/// The accepted `zones.max_bpm` range, checked after deserialisation so the error names
+/// the offending value. The settings field validates against the same range.
+pub const ZONE_MAX_BPM_RANGE: std::ops::RangeInclusive<u16> = 100..=250;
 
 /// The published address: `host:port/path` with no URI scheme in the stored value.
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -198,6 +291,7 @@ pub struct Settings {
     pub misc: MiscSettings,
     pub dummy: DummySettings,
     pub tui: TuiSettings,
+    pub zones: ZoneSettings,
 }
 
 impl Settings {
@@ -246,11 +340,15 @@ impl Settings {
             .set_default("tui.chart_rr_clamp_high", true)?
             .set_default("tui.chart_rr_clamp_low", false)?
             .set_default("tui.charts_combine", true)?
+            .set_default("tui.view_mode", "bpm_rr")?
             .set_default("dummy.enabled", false)?
             .set_default("dummy.low_bpm", 50)?
             .set_default("dummy.high_bpm", 120)?
             .set_default("dummy.bpm_speed", 1.5)?
             .set_default("dummy.loops_before_dc", 2)?
+            .set_default("zones.enabled", true)?
+            .set_default("zones.max_bpm", 190)?
+            .set_default("zones.theme", "classic")?
             .build()?;
 
         // Strict configuration: the `config` crate merges every source into one table, so a
@@ -274,6 +372,17 @@ impl Settings {
         // host/port/path components, so a bad value is a load error naming the component.
         HttpUrlParts::parse(&settings.http.url)
             .map_err(|err| AppError::Config(ConfigError::Message(format!("http.url: {err}"))))?;
+
+        // `[zones].max_bpm` must be a plausible human maximum: the range check runs after
+        // deserialisation so the error names the value the file carries.
+        if !ZONE_MAX_BPM_RANGE.contains(&settings.zones.max_bpm) {
+            return Err(AppError::Config(ConfigError::Message(format!(
+                "zones.max_bpm: {} is not a whole number in the range {}-{}",
+                settings.zones.max_bpm,
+                ZONE_MAX_BPM_RANGE.start(),
+                ZONE_MAX_BPM_RANGE.end()
+            ))));
+        }
 
         Ok(settings)
     }
@@ -506,17 +615,18 @@ mod tests {
         let path = temp_config_path("all-sections");
         std::fs::write(
             &path,
-            "[ble]\nsaved_name = \"Polar H10\"\n\n[http]\nenabled = true\nurl = \"127.0.0.1:63222/bpm\"\n\n[misc]\nlog_level = \"info\"\n\n[dummy]\nenabled = false\n\n[tui]\nchart_bpm_enabled = true\n",
+            "[ble]\nsaved_name = \"Polar H10\"\n\n[http]\nenabled = true\nurl = \"127.0.0.1:63222/bpm\"\n\n[misc]\nlog_level = \"info\"\n\n[dummy]\nenabled = false\n\n[tui]\nchart_bpm_enabled = true\n\n[zones]\nenabled = true\nmax_bpm = 188\ntheme = \"classic\"\n",
         )
         .expect("temp config should be writable");
         let settings = Settings::load(path.clone(), true)
-            .expect("a config holding all five accepted sections should load");
+            .expect("a config holding all six accepted sections should load");
         let _ = std::fs::remove_file(&path);
 
         assert_eq!(settings.ble.saved_name, "Polar H10");
         assert_eq!(settings.http.url, "127.0.0.1:63222/bpm");
         assert!(!settings.dummy.enabled);
         assert!(settings.tui.chart_bpm_enabled);
+        assert_eq!(settings.zones.max_bpm, 188);
     }
 
     #[test]
@@ -576,5 +686,109 @@ mod tests {
             misc.get("write_bpm_to_file").and_then(toml::Value::as_bool),
             Some(false)
         );
+    }
+
+    /// A config carrying no `[zones]` section still gets the shipped defaults, and the
+    /// start-view key defaults to the existing BPM+RR dashboard.
+    #[test]
+    fn zones_default_without_the_section() {
+        let settings = Settings::load(temp_config_path("zones-default"), false)
+            .expect("defaults should load without a [zones] section");
+        assert!(settings.zones.enabled);
+        assert_eq!(settings.zones.max_bpm, 190);
+        assert_eq!(settings.zones.theme, ZoneTheme::Classic);
+        assert_eq!(settings.tui.view_mode, ViewMode::BpmRr);
+    }
+
+    #[test]
+    fn zones_overrides_read_back() {
+        let path = temp_config_path("zones-override");
+        std::fs::write(
+            &path,
+            "[zones]\nenabled = false\nmax_bpm = 185\ntheme = \"classic\"\n\n[tui]\nview_mode = \"zones\"\n",
+        )
+        .expect("temp config should be writable");
+        let settings =
+            Settings::load(path.clone(), true).expect("the [zones] override should load");
+        let _ = std::fs::remove_file(&path);
+        assert!(!settings.zones.enabled);
+        assert_eq!(settings.zones.max_bpm, 185);
+        assert_eq!(settings.zones.theme, ZoneTheme::Classic);
+        assert_eq!(settings.tui.view_mode, ViewMode::Zones);
+    }
+
+    /// The value-shape rules: an out-of-range maximum and an unknown theme are load
+    /// errors naming the offending value, and the app never starts on partial settings.
+    #[test]
+    fn invalid_zone_values_are_load_errors_naming_the_value() {
+        for (key, body, expected) in [
+            ("max_bpm", "[zones]\nmax_bpm = 300\n", "300"),
+            ("theme", "[zones]\ntheme = \"heat\"\n", "heat"),
+        ] {
+            let path = temp_config_path("zones-invalid");
+            std::fs::write(&path, body).expect("temp config should be writable");
+            let error = Settings::load(path.clone(), true)
+                .expect_err(&format!("the invalid {key} value must be a load error"));
+            let _ = std::fs::remove_file(&path);
+            let message = error.to_string();
+            assert!(
+                message.contains(expected),
+                "the {key} error must name {expected}: {message}"
+            );
+        }
+    }
+
+    /// The strict enum: an unknown `view_mode` value is a load error naming it.
+    #[test]
+    fn unknown_view_mode_is_a_load_error() {
+        let path = temp_config_path("view-mode-invalid");
+        std::fs::write(&path, "[tui]\nview_mode = \"tv\"\n")
+            .expect("temp config should be writable");
+        let error = Settings::load(path.clone(), true)
+            .expect_err("an unknown view_mode must be a load error");
+        let _ = std::fs::remove_file(&path);
+        let message = error.to_string();
+        assert!(
+            message.contains("tv"),
+            "the error must name `tv`: {message}"
+        );
+    }
+
+    /// The write shape: a saved config carries the `[zones]` section and the
+    /// `view_mode` key, and both read back after a round trip.
+    #[test]
+    fn saved_config_carries_zones_and_view_mode() {
+        let settings = Settings::load(temp_config_path("zones-save-missing"), false)
+            .expect("defaults should load without a config file");
+        let path = temp_config_path("zones-saved");
+        settings.save(&path).expect("config should save");
+        let contents = std::fs::read_to_string(&path).expect("saved config should be readable");
+        let reloaded =
+            Settings::load(path.clone(), true).expect("the saved config should load again");
+        let _ = std::fs::remove_file(&path);
+
+        let parsed: toml::Table = toml::from_str(&contents).expect("saved config should parse");
+        let zones = parsed
+            .get("zones")
+            .and_then(toml::Value::as_table)
+            .expect("saved config should contain a [zones] section");
+        assert_eq!(
+            zones.get("max_bpm").and_then(toml::Value::as_integer),
+            Some(190)
+        );
+        assert_eq!(
+            zones.get("theme").and_then(toml::Value::as_str),
+            Some("classic")
+        );
+        let tui = parsed
+            .get("tui")
+            .and_then(toml::Value::as_table)
+            .expect("saved config should contain a [tui] section");
+        assert_eq!(
+            tui.get("view_mode").and_then(toml::Value::as_str),
+            Some("bpm_rr")
+        );
+        assert_eq!(reloaded.zones.max_bpm, settings.zones.max_bpm);
+        assert_eq!(reloaded.tui.view_mode, settings.tui.view_mode);
     }
 }

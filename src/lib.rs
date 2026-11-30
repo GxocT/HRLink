@@ -37,6 +37,7 @@ mod settings;
 mod structs;
 mod utils;
 mod widgets;
+mod zones;
 
 mod event;
 mod handler;

@@ -1,6 +1,7 @@
 use std::sync::atomic::Ordering;
 
 use crate::app::{App, ErrorPopup, SubState};
+use crate::settings::ViewMode;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tui_input::backend::crossterm::EventHandler;
 
@@ -78,11 +79,17 @@ pub fn handle_key_events(app: &mut App, key_event: KeyEvent) {
         KeyCode::Char('o') if app.is_idle_on_ble_selection() || app.is_on_dashboard() => {
             app.open_settings();
         }
-        KeyCode::Char('b') if app.is_on_dashboard() => {
+        // `b`/`r` toggle the BPM+RR view's charts, so they only fire while that view is
+        // on screen: on the zone screen, which shows no RR and no chart toggles, they are
+        // inert, matching the hint line that does not name them there.
+        KeyCode::Char('b') if app.is_on_dashboard() && app.effective_view() == ViewMode::BpmRr => {
             app.toggle_bpm_chart();
         }
-        KeyCode::Char('r') if app.is_on_dashboard() => {
+        KeyCode::Char('r') if app.is_on_dashboard() && app.effective_view() == ViewMode::BpmRr => {
             app.toggle_rr_chart();
+        }
+        KeyCode::Char('v') if app.is_on_dashboard() => {
+            app.toggle_zone_view();
         }
         KeyCode::Char('j') => {
             app.scroll_down();
@@ -121,6 +128,55 @@ mod tests {
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::from(code)
+    }
+
+    /// Zones: `v` switches views both ways on the dashboard, is inert on the device
+    /// list, over popups, and while zones are disabled.
+    #[test]
+    fn v_switches_views_on_the_dashboard_and_stays_inert_elsewhere() {
+        let mut app = idle_app("v-toggle");
+
+        handle_key_events(&mut app, key(KeyCode::Char('v')));
+        assert_eq!(
+            app.view_override, None,
+            "`v` does nothing on the device list"
+        );
+
+        app.view = AppView::HeartRateView;
+        handle_key_events(&mut app, key(KeyCode::Char('v')));
+        assert_eq!(
+            app.view_override,
+            Some(ViewMode::Zones),
+            "`v` switches to zones"
+        );
+        handle_key_events(&mut app, key(KeyCode::Char('v')));
+        assert_eq!(
+            app.view_override,
+            Some(ViewMode::BpmRr),
+            "`v` switches back"
+        );
+
+        app.error_message = Some(ErrorPopup::UserMustDismiss("a popup".to_string()));
+        handle_key_events(&mut app, key(KeyCode::Char('v')));
+        assert_eq!(
+            app.view_override,
+            Some(ViewMode::BpmRr),
+            "`v` is inert over a popup"
+        );
+        app.error_message = None;
+
+        app.settings.zones.enabled = false;
+        handle_key_events(&mut app, key(KeyCode::Char('v')));
+        assert_eq!(
+            app.view_override,
+            Some(ViewMode::BpmRr),
+            "`v` is inert while zones are disabled"
+        );
+        assert_eq!(
+            app.effective_view(),
+            ViewMode::BpmRr,
+            "disabled zones pin the view to BPM+RR"
+        );
     }
 
     /// 3.3: `o` opens the screen from the idle list, and the open screen owns the keys:
@@ -295,6 +351,45 @@ mod tests {
         handle_key_events(&mut app, key(KeyCode::Char('r')));
         assert_eq!(app.settings.tui.chart_bpm_enabled, bpm_now);
         assert_eq!(app.settings.tui.chart_rr_enabled, rr_now);
+    }
+
+    /// Zones: the chart toggles belong to the BPM+RR view, so on the zone screen `b` and
+    /// `r` are inert - the hint line does not name them there - and they start working
+    /// again once `v` switches back.
+    #[test]
+    fn b_and_r_are_inert_on_the_zone_view() {
+        let mut app = idle_app("br-zones");
+        app.view = AppView::HeartRateView;
+        app.settings.zones.enabled = true;
+        app.toggle_zone_view();
+        assert_eq!(app.effective_view(), ViewMode::Zones);
+
+        let bpm_before = app.settings.tui.chart_bpm_enabled;
+        let rr_before = app.settings.tui.chart_rr_enabled;
+
+        handle_key_events(&mut app, key(KeyCode::Char('b')));
+        handle_key_events(&mut app, key(KeyCode::Char('r')));
+        assert_eq!(
+            app.settings.tui.chart_bpm_enabled, bpm_before,
+            "`b` is inert on the zone screen"
+        );
+        assert_eq!(
+            app.settings.tui.chart_rr_enabled, rr_before,
+            "`r` is inert on the zone screen"
+        );
+
+        handle_key_events(&mut app, key(KeyCode::Char('v')));
+        assert_eq!(app.effective_view(), ViewMode::BpmRr);
+        handle_key_events(&mut app, key(KeyCode::Char('b')));
+        handle_key_events(&mut app, key(KeyCode::Char('r')));
+        assert_ne!(
+            app.settings.tui.chart_bpm_enabled, bpm_before,
+            "`b` works again on the BPM+RR view"
+        );
+        assert_ne!(
+            app.settings.tui.chart_rr_enabled, rr_before,
+            "`r` works again on the BPM+RR view"
+        );
     }
 
     /// Ctrl+C still quits from anywhere, including the focused field.
