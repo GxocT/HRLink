@@ -44,18 +44,25 @@ fn zone_legend_only(graph_area: Rect, app: &App) -> Option<(Paragraph<'static>, 
     }
     let bounds = Boundaries::from_max_bpm(app.settings.zones.max_bpm);
     let pal = dim_palette();
-    let ranges = crate::widgets::zone_view::zone_chart::zone_ranges(bounds, app.settings.zones.max_bpm);
-    let text: Vec<Line<'static>> = [crate::zones::Zone::Z1, crate::zones::Zone::Z2, crate::zones::Zone::Z3, crate::zones::Zone::Z4, crate::zones::Zone::Z5]
-        .into_iter()
-        .enumerate()
-        .map(|(i, zone)| {
-            let (low, high) = ranges[i];
-            Line::from(ratatui::text::Span::styled(
-                format!("{} [{}-{}]", zone.name(), low, high),
-                ratatui::style::Style::default().fg(pal[i]),
-            ))
-        })
-        .collect();
+    let ranges =
+        crate::widgets::zone_view::zone_chart::zone_ranges(bounds, app.settings.zones.max_bpm);
+    let text: Vec<Line<'static>> = [
+        crate::zones::Zone::Z1,
+        crate::zones::Zone::Z2,
+        crate::zones::Zone::Z3,
+        crate::zones::Zone::Z4,
+        crate::zones::Zone::Z5,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, zone)| {
+        let (low, high) = ranges[i];
+        Line::from(ratatui::text::Span::styled(
+            format!("{} [{}-{}]", zone.name(), low, high),
+            ratatui::style::Style::default().fg(pal[i]),
+        ))
+    })
+    .collect();
 
     let max_line_length = text.iter().map(Line::width).max().unwrap_or_default();
 
@@ -127,7 +134,11 @@ fn zone_bands(
     let mut bands = Vec::new();
 
     for i in 0..5u16 {
-        let zone_low = if i == 0 { 0.0 } else { bounds[(i - 1) as usize] };
+        let zone_low = if i == 0 {
+            0.0
+        } else {
+            bounds[(i - 1) as usize]
+        };
         let zone_high = if i == 4 { y_high } else { bounds[i as usize] };
 
         let band_low = zone_low.max(y_low);
@@ -137,8 +148,10 @@ fn zone_bands(
         }
 
         // Map BPM range to terminal rows (Y grows downward).
-        let row_top = (((y_high - band_high) / (y_high - y_low)) * plot_height as f64).round() as u16;
-        let row_bottom = (((y_high - band_low) / (y_high - y_low)) * plot_height as f64).round() as u16;
+        let row_top =
+            (((y_high - band_high) / (y_high - y_low)) * plot_height as f64).round() as u16;
+        let row_bottom =
+            (((y_high - band_low) / (y_high - y_low)) * plot_height as f64).round() as u16;
 
         bands.push(ZoneBand {
             row_top,
@@ -259,7 +272,6 @@ pub fn render_combined_chart(f: &mut Frame, area: Rect, app: &App, mut chart_typ
         let bands = zone_bands(bpm_bounds[0], bpm_bounds[1], &bounds, plot.height, &pal);
         let buffer = f.buffer_mut();
         paint_zone_bands(buffer, plot, &bands);
-
     }
     if let Some((legend, legend_area)) = zone_legend_only(area, app) {
         f.render_widget(Clear, legend_area);
@@ -283,10 +295,7 @@ mod tests {
         legend.render(area, &mut buffer);
 
         // Longest row is like "Z2 [108-125]" — 12 chars wide.
-        assert_eq!(
-            area.width, 16,
-            "two border + two padding + 12-char label"
-        );
+        assert_eq!(area.width, 16, "two border + two padding + 12-char label");
         // First content row is at area.y + 1 (one row below the top border).
         let row = area.y + 1;
         assert_eq!(buffer[(area.x, row)].symbol(), "│", "left border");
@@ -412,7 +421,10 @@ mod tests {
 
         // A cell outside the plot area (in the label column) should be untouched
         let label_col = area.x + 1;
-        assert_eq!(buffer[(label_col, mid_row)].bg, ratatui::style::Color::Reset);
+        assert_eq!(
+            buffer[(label_col, mid_row)].bg,
+            ratatui::style::Color::Reset
+        );
     }
 
     fn test_app(zones_enabled: bool) -> App {
@@ -428,14 +440,16 @@ mod tests {
 
     #[test]
     fn zone_background_is_painted_when_zones_enabled() {
-        use crate::zones::Boundaries;
         use crate::widgets::heart_rate_display::tests::NullBackend;
+        use crate::zones::Boundaries;
         use ratatui::Terminal;
         use ratatui::layout::Size;
 
         let app = test_app(true);
 
-        let backend = NullBackend { size: Size::new(60, 20) };
+        let backend = NullBackend {
+            size: Size::new(60, 20),
+        };
         let mut terminal = Terminal::new(backend).expect("null backend");
         let frame = terminal
             .draw(|f| render_combined_chart(f, Rect::new(0, 0, 60, 20), &app, ChartType::Bpm))
@@ -477,7 +491,9 @@ mod tests {
 
         let app = test_app(false);
 
-        let backend = NullBackend { size: Size::new(60, 20) };
+        let backend = NullBackend {
+            size: Size::new(60, 20),
+        };
         let mut terminal = Terminal::new(backend).expect("null backend");
         let frame = terminal
             .draw(|f| render_combined_chart(f, Rect::new(0, 0, 60, 20), &app, ChartType::Bpm))
@@ -504,7 +520,9 @@ mod tests {
 
         let app = test_app(true);
 
-        let backend = NullBackend { size: Size::new(60, 20) };
+        let backend = NullBackend {
+            size: Size::new(60, 20),
+        };
         let mut terminal = Terminal::new(backend).expect("null backend");
         let frame = terminal
             .draw(|f| render_combined_chart(f, Rect::new(0, 0, 60, 20), &app, ChartType::Bpm))
