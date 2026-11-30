@@ -119,7 +119,6 @@ pub struct DummySettings {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ZoneTheme {
     #[default]
-    Classic,
     Dim,
     Darker,
     Darkest,
@@ -130,29 +129,26 @@ impl ZoneTheme {
     /// The next theme in the cycle (wraps around).
     pub const fn next(self) -> Self {
         match self {
-            Self::Classic => Self::Dim,
             Self::Dim => Self::Darker,
             Self::Darker => Self::Darkest,
             Self::Darkest => Self::Ghost,
-            Self::Ghost => Self::Classic,
+            Self::Ghost => Self::Dim,
         }
     }
 
     /// The zero-based index used to look up the palette.
     pub const fn index(self) -> u8 {
         match self {
-            Self::Classic => 0,
-            Self::Dim => 1,
-            Self::Darker => 2,
-            Self::Darkest => 3,
-            Self::Ghost => 4,
+            Self::Dim => 0,
+            Self::Darker => 1,
+            Self::Darkest => 2,
+            Self::Ghost => 3,
         }
     }
 
     /// The display name shown in the hint line.
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Classic => "classic",
             Self::Dim => "dim",
             Self::Darker => "darker",
             Self::Darkest => "darkest",
@@ -168,14 +164,14 @@ impl<'de> serde::Deserialize<'de> for ZoneTheme {
     {
         let value = <String as serde::Deserialize>::deserialize(deserializer)?;
         match value.as_str() {
-            "classic" => Ok(Self::Classic),
+            "classic" => Ok(Self::Dim),
             "dim" => Ok(Self::Dim),
             "darker" => Ok(Self::Darker),
             "darkest" => Ok(Self::Darkest),
             "ghost" => Ok(Self::Ghost),
             other => Err(serde::de::Error::unknown_variant(
                 other,
-                &["classic", "dim", "darker", "darkest", "ghost"],
+                &["dim", "darker", "darkest", "ghost"],
             )),
         }
     }
@@ -742,7 +738,7 @@ mod tests {
             .expect("defaults should load without a [zones] section");
         assert!(settings.zones.enabled);
         assert_eq!(settings.zones.max_bpm, 190);
-        assert_eq!(settings.zones.theme, ZoneTheme::Classic);
+        assert_eq!(settings.zones.theme, ZoneTheme::Dim);
         assert_eq!(settings.tui.view_mode, ViewMode::BpmRr);
     }
 
@@ -759,7 +755,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert!(!settings.zones.enabled);
         assert_eq!(settings.zones.max_bpm, 185);
-        assert_eq!(settings.zones.theme, ZoneTheme::Classic);
+        assert_eq!(settings.zones.theme, ZoneTheme::Dim);
         assert_eq!(settings.tui.view_mode, ViewMode::Zones);
     }
 
@@ -824,7 +820,7 @@ mod tests {
         );
         assert_eq!(
             zones.get("theme").and_then(toml::Value::as_str),
-            Some("classic")
+            Some("dim")
         );
         let tui = parsed
             .get("tui")

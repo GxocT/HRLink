@@ -4,8 +4,6 @@
 
 use ratatui::style::Color;
 
-use crate::widgets::theme;
-
 /// The five training zones, ordered from easiest to hardest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Zone {
@@ -91,19 +89,6 @@ impl Boundaries {
     }
 }
 
-/// The `classic` zone palette: Z1 gray, Z2 blue, Z3 green, Z4 orange, Z5 red. The
-/// blue/green/orange/red values are the app's existing role colors, so a zone color
-/// means the same thing everywhere it appears.
-pub const fn classic_palette() -> [Color; 5] {
-    [
-        Color::DarkGray,
-        theme::BLUE,
-        theme::GREEN,
-        theme::ORANGE,
-        theme::RED,
-    ]
-}
-
 /// Dim palette: muted versions of the classic hues, suited to dark backgrounds.
 pub const fn dim_palette() -> [Color; 5] {
     [
@@ -149,27 +134,15 @@ pub const fn ghost_palette() -> [Color; 5] {
 }
 
 /// Number of available zone palettes.
-pub const PALETTE_COUNT: usize = 5;
+pub const PALETTE_COUNT: usize = 4;
 
-/// The palette selected by `theme` index (0 = classic … 4 = ghost).
+/// The palette selected by `theme` index (0 = dim … 3 = ghost).
 pub fn palette(theme: u8) -> [Color; 5] {
     match theme {
-        0 => classic_palette(),
-        1 => dim_palette(),
-        2 => darker_palette(),
-        3 => darkest_palette(),
+        0 => dim_palette(),
+        1 => darker_palette(),
+        2 => darkest_palette(),
         _ => ghost_palette(),
-    }
-}
-
-/// The display name of the palette at `theme` index.
-pub const fn palette_name(theme: u8) -> &'static str {
-    match theme {
-        0 => "classic",
-        1 => "dim",
-        2 => "darker",
-        3 => "darkest",
-        _ => "ghost",
     }
 }
 
@@ -232,8 +205,8 @@ mod tests {
     }
 
     #[test]
-    fn classic_palette_has_five_distinct_colors_at_zone_indices() {
-        let palette = classic_palette();
+    fn dim_palette_has_five_distinct_colors() {
+        let palette = dim_palette();
         for (a, color_a) in palette.iter().enumerate() {
             for (b, color_b) in palette.iter().enumerate() {
                 if a != b {
@@ -241,10 +214,5 @@ mod tests {
                 }
             }
         }
-        assert_eq!(palette[Zone::Z1.index()], Color::DarkGray);
-        assert_eq!(palette[Zone::Z2.index()], theme::BLUE);
-        assert_eq!(palette[Zone::Z3.index()], theme::GREEN);
-        assert_eq!(palette[Zone::Z4.index()], theme::ORANGE);
-        assert_eq!(palette[Zone::Z5.index()], theme::RED);
     }
 }

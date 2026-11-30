@@ -23,7 +23,7 @@ use crate::widgets::heart_rate_display::CHART_BPM_MAX_ELEMENTS;
 use crate::widgets::theme;
 use crate::{
     settings::ZoneTheme,
-    zones::{Boundaries, Zone, classic_palette, palette},
+    zones::{Boundaries, Zone, dim_palette, palette},
 };
 
 /// The maximal stretches of adjacent samples whose segments all paint the same zone, in
@@ -287,10 +287,10 @@ mod tests {
     #[test]
     fn the_chart_shows_bpm_ticks_and_the_zone_legend() {
         let dataset = [(0.0, 100.0), (1.0, 105.0), (2.0, 130.0)];
-        let chart = ZoneChart::new(&dataset, (100.0, 115.0, 130.0), boundaries_180(), ZoneTheme::Classic);
+        let chart = ZoneChart::new(&dataset, (100.0, 115.0, 130.0), boundaries_180(), ZoneTheme::Dim);
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
         chart.render(buf.area, &mut buf);
-        let (legend, legend_area) = zone_legend(buf.area, boundaries_180(), 180, ZoneTheme::Classic);
+        let (legend, legend_area) = zone_legend(buf.area, boundaries_180(), 180, ZoneTheme::Dim);
         Clear.render(legend_area, &mut buf);
         legend.render(legend_area, &mut buf);
 
@@ -324,7 +324,7 @@ mod tests {
         for (row, zone) in [(1_u16, Zone::Z3), (6, Zone::Z2), (10, Zone::Z1)] {
             assert_eq!(
                 buf[(3, row)].fg,
-                classic_palette()[zone.index()],
+                dim_palette()[zone.index()],
                 "the {} BPM tick label is painted {}: {content:?}",
                 buf[(3, row)].symbol(),
                 zone.name()
@@ -339,7 +339,7 @@ mod tests {
         }
         for zone in [Zone::Z1, Zone::Z3] {
             assert!(
-                painted.contains(&classic_palette()[zone.index()]),
+                painted.contains(&dim_palette()[zone.index()]),
                 "the series paints the {} color somewhere: {content:?}",
                 zone.name()
             );
@@ -347,7 +347,7 @@ mod tests {
 
         // The popup spans (23, 1)..(38, 7): five rows plus two border rows, wide enough
         // for the longest label.
-        for (i, color) in classic_palette().iter().enumerate() {
+        for (i, color) in dim_palette().iter().enumerate() {
             let row = legend_area.y + 1 + u16::try_from(i).unwrap();
             assert_eq!(
                 buf[(legend_area.x + 2, row)].fg,
@@ -405,7 +405,7 @@ mod tests {
     /// and labels but paints no series.
     #[test]
     fn no_readings_means_an_empty_chart() {
-        let chart = ZoneChart::new(&[], (0.0, 0.0, 0.0), boundaries_180(), ZoneTheme::Classic);
+        let chart = ZoneChart::new(&[], (0.0, 0.0, 0.0), boundaries_180(), ZoneTheme::Dim);
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
         chart.render(buf.area, &mut buf);
         let content = buffer_content(&buf);

@@ -10,7 +10,7 @@ use crate::{
     app::{App, SETTINGS_ROW_HTTP_URL, SETTINGS_ROW_ZONES_MAX_BPM, SettingsDraft},
     settings::{ZONE_MAX_BPM_RANGE, ZoneTheme},
     widgets::theme,
-    zones::{Boundaries, Zone, classic_palette, palette},
+    zones::{Boundaries, Zone, dim_palette, palette},
 };
 
 /// The editable settings slice: each row is `(key, current value, is toggle)`, in the
@@ -291,7 +291,7 @@ mod tests {
     /// zone colors, each swatch painted in its palette color.
     #[test]
     fn the_preview_names_boundaries_and_five_zone_swatches() {
-        let lines = preview_lines(180, ZoneTheme::Classic);
+        let lines = preview_lines(180, ZoneTheme::Dim);
         let text: String = lines
             .iter()
             .map(|line| {
@@ -314,7 +314,7 @@ mod tests {
             );
         }
 
-        let palette = classic_palette();
+        let palette = dim_palette();
         for (i, zone) in [Zone::Z1, Zone::Z2, Zone::Z3, Zone::Z4, Zone::Z5]
             .into_iter()
             .enumerate()

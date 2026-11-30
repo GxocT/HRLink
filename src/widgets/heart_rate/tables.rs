@@ -11,7 +11,7 @@ use crate::{
     app::App,
     heart_rate::BatteryLevel,
     widgets::theme,
-    zones::{Zone, classic_palette, palette},
+    zones::{Zone, dim_palette, palette},
 };
 
 use ratatui_macros::line;
@@ -212,7 +212,7 @@ mod tests {
         let zone_buf = render_table_widget(zone_table(&app));
         assert_eq!(
             bpm_cell(&zone_buf).fg,
-            classic_palette()[Zone::Z3.index()],
+            dim_palette()[Zone::Z3.index()],
             "the zone screen's BPM cell carries the Z3 color"
         );
         let content = buffer_content(&zone_buf);
@@ -245,7 +245,7 @@ mod tests {
         let first = render_table_widget(zone_table(&app));
         assert_eq!(
             bpm_cell(&first).fg,
-            classic_palette()[Zone::Z1.index()],
+            dim_palette()[Zone::Z1.index()],
             "a pre-first-reading 0 paints the Z1 color"
         );
         let content = buffer_content(&first);

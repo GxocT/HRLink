@@ -13,7 +13,7 @@ use crate::{
     app::App,
     widgets::heart_rate_display::{CHART_BPM_MAX_ELEMENTS, CHART_RR_MAX_ELEMENTS},
     widgets::theme,
-    zones::{Boundaries, classic_palette, palette},
+    zones::{Boundaries, dim_palette, palette},
 };
 
 pub enum ChartType {
@@ -395,7 +395,7 @@ mod tests {
         // Z3: 126..144
         // Z4: 144..160 (clipped, Z4 upper is 162)
         // Z5: 162..∞ — outside window, skipped
-        let pal = classic_palette();
+        let pal = dim_palette();
         let bands = zone_bands(90.0, 160.0, &boundaries, 10, &pal);
         assert_eq!(bands.len(), 4, "Z1 clipped, Z2, Z3, Z4");
         assert_eq!(bands[0].color, pal[0], "Z1 gray");
@@ -429,7 +429,7 @@ mod tests {
         let area = Rect::new(0, 0, 20, 10);
         let plot = plot_area(area, 5);
         let boundaries = Boundaries::from_max_bpm(180);
-        let pal = classic_palette();
+        let pal = dim_palette();
         let bands = zone_bands(90.0, 160.0, &boundaries, plot.height, &pal);
 
         let mut buffer = Buffer::empty(area);
@@ -473,7 +473,7 @@ mod tests {
             .expect("rendering");
         let buffer = frame.buffer;
 
-        let pal = classic_palette();
+        let pal = dim_palette();
         let boundaries = Boundaries::from_max_bpm(180);
         let plot = plot_area(Rect::new(0, 0, 60, 20), 5);
         let bands = zone_bands(90.0, 160.0, &boundaries, plot.height, &pal);

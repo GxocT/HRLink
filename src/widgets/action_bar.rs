@@ -76,15 +76,13 @@ pub fn dashboard_action_bar(
             "[r → show RR]".to_string()
         });
     }
+    if zones_enabled {
+        hints.push("[z → bg off]".to_string());
+        hints.push(format!("[t → {}]", zone_theme.next().name()));
+    } else {
+        hints.push("[z → bg on]".to_string());
+    }
     if let Some(view) = zones_view {
-        hints.push(if zones_enabled {
-            "[z → zones bg off]".to_string()
-        } else {
-            "[z → zones bg on]".to_string()
-        });
-        if zones_enabled {
-            hints.push(format!("[t → {}]", zone_theme.next().name()));
-        }
         hints.push(if view == ViewMode::Zones {
             "[v → BPM+RR]".to_string()
         } else {
@@ -138,7 +136,7 @@ mod tests {
     /// with exit first - its exit key is Ctrl+C, not the device list's `q`.
     #[test]
     fn dashboard_bar_hints_the_settings_key_and_version() {
-        let rendered = render_line(dashboard_action_bar(true, true, None, false, ZoneTheme::Classic), 80);
+        let rendered = render_line(dashboard_action_bar(true, true, None, false, ZoneTheme::Dim), 80);
         assert!(
             rendered.contains("[ctrl+c → exit]"),
             "rendered: {rendered:?}"
@@ -165,8 +163,8 @@ mod tests {
     /// version stays at the right edge in both states.
     #[test]
     fn dashboard_toggle_hints_flip_with_chart_visibility() {
-        let shown = render_line(dashboard_action_bar(true, true, None, false, ZoneTheme::Classic), 80);
-        let hidden = render_line(dashboard_action_bar(false, false, None, false, ZoneTheme::Classic), 80);
+        let shown = render_line(dashboard_action_bar(true, true, None, false, ZoneTheme::Dim), 80);
+        let hidden = render_line(dashboard_action_bar(false, false, None, false, ZoneTheme::Dim), 80);
         assert!(
             shown.contains("[b → hide BPM]") && shown.contains("[r → hide RR]"),
             "visible charts are hinted to be hidden: {shown:?}"
@@ -191,13 +189,13 @@ mod tests {
     /// and back from the zones screen, and the hint disappears with zones disabled.
     #[test]
     fn dashboard_hints_the_view_switch_by_its_target() {
-        let bpm_view = render_line(dashboard_action_bar(true, true, Some(ViewMode::BpmRr), true, ZoneTheme::Classic), 120);
+        let bpm_view = render_line(dashboard_action_bar(true, true, Some(ViewMode::BpmRr), true, ZoneTheme::Dim), 120);
         assert!(
             bpm_view.contains("[v → zones]"),
             "the BPM+RR view hints the switch to zones: {bpm_view:?}"
         );
 
-        let zone_view = render_line(dashboard_action_bar(true, true, Some(ViewMode::Zones), true, ZoneTheme::Classic), 120);
+        let zone_view = render_line(dashboard_action_bar(true, true, Some(ViewMode::Zones), true, ZoneTheme::Dim), 120);
         assert!(
             zone_view.contains("[v → BPM+RR]"),
             "the zone view hints the switch back: {zone_view:?}"
@@ -215,7 +213,7 @@ mod tests {
             "the zone view has no chart toggle to hint: {zone_view:?}"
         );
 
-        let zones_off = render_line(dashboard_action_bar(true, true, None, false, ZoneTheme::Classic), 120);
+        let zones_off = render_line(dashboard_action_bar(true, true, None, false, ZoneTheme::Dim), 120);
         assert!(
             !zones_off.contains("[v →"),
             "no view hint while zones are disabled: {zones_off:?}"
