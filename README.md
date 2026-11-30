@@ -52,14 +52,14 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 | `dummy.bpm_speed` | `1.5` | simulated packets per second |
 | `dummy.loops_before_dc` | `2` | full band cycles per simulated disconnect, `0` = never |
 | `tui.session_stats_use_12hr` | `true` | 12-hour timestamps in session stats |
-| `tui.chart_bpm_enabled` / `tui.chart_rr_enabled` | `true` | show the BPM / RR charts |
+| `tui.chart_rr_enabled` | `true` | show the RR chart (the BPM chart is always shown) |
 | `tui.charts_combine` | `true` | stack the charts instead of side-by-side |
 | `tui.chart_rr_max` | `2.0` | RR chart scale maximum, in seconds |
 | `tui.chart_rr_clamp_high` / `tui.chart_rr_clamp_low` | `true` / `false` | clamp RR values to the chart scale |
 | `tui.view_mode` | `bpm_rr` | which dashboard view a run starts with: `bpm_rr` or `zones` |
 | `zones.enabled` | `true` | show the zones view (`v`) |
 | `zones.max_bpm` | `190` | your maximum BPM (100-250); zone bounds sit at 60/70/80/90 % of it |
-| `zones.theme` | `classic` | zone color theme (the only one so far) |
+| `zones.theme` | `dim` | zone color theme: `dim`, `darker`, `darkest`, `ghost` (cycle with `t`) |
 
 ## 🔧 Building
 

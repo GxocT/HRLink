@@ -11,7 +11,7 @@ use crate::{
     app::App,
     heart_rate::BatteryLevel,
     widgets::theme,
-    zones::{Zone, classic_palette},
+    zones::{Zone, palette},
 };
 
 use ratatui_macros::line;
@@ -29,16 +29,17 @@ pub fn render_zone_table(f: &mut Frame, area: Rect, app: &App) {
 }
 
 fn dashboard_table(app: &App) -> Table<'static> {
-    status_table(app, true, None)
+    status_table(app, true, Some(theme::FG_CHART_BPM), Some(theme::FG_CHART_RR))
 }
 
 fn zone_table(app: &App) -> Table<'static> {
     let zone = app.current_zone.unwrap_or(Zone::Z1);
-    status_table(app, false, Some(classic_palette()[zone.index()]))
+    status_table(app, false, Some(palette(app.settings.zones.theme.index())[zone.index()]), None)
 }
 
-/// `bpm_color` paints the Heart Rate cell: `None` keeps the table's plain foreground.
-fn status_table(app: &App, show_rr: bool, bpm_color: Option<Color>) -> Table<'static> {
+/// `bpm_color` paints the Heart Rate cell; `rr_color` paints the RR cell.
+/// `None` keeps the table's plain foreground.
+fn status_table(app: &App, show_rr: bool, bpm_color: Option<Color>, rr_color: Option<Color>) -> Table<'static> {
     let mut rows: Vec<Row> = Vec::new();
 
     let mut headers = vec![line!["Heart Rate"]];
@@ -107,7 +108,10 @@ fn status_table(app: &App, show_rr: bool, bpm_color: Option<Color>) -> Table<'st
         .style(bpm_color.map_or_else(Style::default, |color| Style::default().fg(color)));
     let mut content = vec![bpm_cell];
     if show_rr {
-        content.push(Cell::from(rr_string));
+        content.push(
+            Cell::from(rr_string)
+                .style(rr_color.map_or_else(Style::default, |c| Style::default().fg(c))),
+        );
     }
     content.extend(vec![
         Cell::from(battery_string).style(battery_style),
@@ -148,6 +152,7 @@ fn status_table(app: &App, show_rr: bool, bpm_color: Option<Color>) -> Table<'st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::zones::dim_palette;
     use crate::{
         app::{AppRx, AppUpdate},
         args::TopLevelCmd,
@@ -212,7 +217,7 @@ mod tests {
         let zone_buf = render_table_widget(zone_table(&app));
         assert_eq!(
             bpm_cell(&zone_buf).fg,
-            classic_palette()[Zone::Z3.index()],
+            dim_palette()[Zone::Z3.index()],
             "the zone screen's BPM cell carries the Z3 color"
         );
         let content = buffer_content(&zone_buf);
@@ -228,8 +233,8 @@ mod tests {
         let dashboard_buf = render_table_widget(dashboard_table(&app));
         assert_eq!(
             bpm_cell(&dashboard_buf).fg,
-            Color::Reset,
-            "the BPM+RR table paints no zone color"
+            theme::FG_CHART_BPM,
+            "the BPM+RR table paints the BPM chart color, not a zone color"
         );
         assert!(
             buffer_content(&dashboard_buf).contains("RR (sec)"),
@@ -245,7 +250,7 @@ mod tests {
         let first = render_table_widget(zone_table(&app));
         assert_eq!(
             bpm_cell(&first).fg,
-            classic_palette()[Zone::Z1.index()],
+            dim_palette()[Zone::Z1.index()],
             "a pre-first-reading 0 paints the Z1 color"
         );
         let content = buffer_content(&first);

@@ -8,9 +8,9 @@ use ratatui::{
 
 use crate::{
     app::{App, SETTINGS_ROW_HTTP_URL, SETTINGS_ROW_ZONES_MAX_BPM, SettingsDraft},
-    settings::ZONE_MAX_BPM_RANGE,
+    settings::{ZONE_MAX_BPM_RANGE, ZoneTheme},
     widgets::theme,
-    zones::{Boundaries, Zone, classic_palette},
+    zones::{Boundaries, Zone, palette},
 };
 
 /// The editable settings slice: each row is `(key, current value, is toggle)`, in the
@@ -24,11 +24,6 @@ pub fn settings_rows(draft: &SettingsDraft) -> Vec<(&'static str, String, bool)>
         (
             "tui.session_stats_use_12hr",
             toggle(draft.session_stats_use_12hr),
-            true,
-        ),
-        (
-            "tui.chart_bpm_enabled",
-            toggle(draft.chart_bpm_enabled),
             true,
         ),
         ("tui.chart_rr_enabled", toggle(draft.chart_rr_enabled), true),
@@ -68,7 +63,7 @@ fn preview_max_bpm(max_field_open: bool, typed: &str, draft_max: u16) -> u16 {
 /// The preview's two lines: the four computed zone boundaries of the shown maximum,
 /// then the five zone colors as named swatches. The preview is display only: no row
 /// activates it.
-fn preview_lines(max_bpm: u16) -> Vec<Line<'static>> {
+fn preview_lines(max_bpm: u16, zone_theme: ZoneTheme) -> Vec<Line<'static>> {
     let boundaries = Boundaries::from_max_bpm(max_bpm);
     let bounds_text = boundaries
         .lower_bounds()
@@ -81,7 +76,7 @@ fn preview_lines(max_bpm: u16) -> Vec<Line<'static>> {
         Span::raw(bounds_text),
     ]);
 
-    let palette = classic_palette();
+    let palette = palette(zone_theme.index());
     let mut swatches: Vec<Span<'static>> = vec![Span::styled(
         "colors: ",
         Style::default().fg(theme::FG_MUTED),
@@ -145,7 +140,7 @@ pub fn render_settings(app: &mut App, f: &mut Frame, area: Rect) {
         app.settings_input.value(),
         draft.zones_max_bpm,
     );
-    let preview = Paragraph::new(preview_lines(preview_max))
+    let preview = Paragraph::new(preview_lines(preview_max, app.settings.zones.theme))
         .block(
             Block::default()
                 .borders(Borders::ALL)
@@ -228,13 +223,13 @@ pub fn render_settings_input(app: &App, f: &mut Frame, area: Rect) {
 mod tests {
     use super::*;
     use crate::app::SettingsDraft;
+    use crate::zones::dim_palette;
 
     fn sample_draft() -> SettingsDraft {
         SettingsDraft {
             http_enabled: true,
             http_url: "127.0.0.1:62151/bpm".to_string(),
             session_stats_use_12hr: false,
-            chart_bpm_enabled: true,
             chart_rr_enabled: false,
             charts_combine: true,
             chart_rr_clamp_high: false,
@@ -259,7 +254,6 @@ mod tests {
                 "http.enabled",
                 "http.url",
                 "tui.session_stats_use_12hr",
-                "tui.chart_bpm_enabled",
                 "tui.chart_rr_enabled",
                 "tui.charts_combine",
                 "tui.chart_rr_clamp_high",
@@ -278,20 +272,21 @@ mod tests {
             );
         }
         assert!(!keys.contains(&"zones.theme"));
+        assert!(!keys.contains(&"tui.chart_bpm_enabled"));
         assert_eq!(rows[0].1, "on");
-        assert_eq!(rows[4].1, "off");
+        assert_eq!(rows[3].1, "off");
         assert_eq!(rows[1].1, draft.http_url);
-        assert_eq!(rows[8].1, "2");
-        assert_eq!(rows[9].1, "on");
-        assert_eq!(rows[10].1, "180");
-        assert_eq!(rows[11].1, "bpm_rr");
+        assert_eq!(rows[7].1, "2");
+        assert_eq!(rows[8].1, "on");
+        assert_eq!(rows[9].1, "180");
+        assert_eq!(rows[10].1, "bpm_rr");
     }
 
     /// 6.3: the preview names the four boundaries of the shown maximum and all five
     /// zone colors, each swatch painted in its palette color.
     #[test]
     fn the_preview_names_boundaries_and_five_zone_swatches() {
-        let lines = preview_lines(180);
+        let lines = preview_lines(180, ZoneTheme::Dim);
         let text: String = lines
             .iter()
             .map(|line| {
@@ -314,7 +309,7 @@ mod tests {
             );
         }
 
-        let palette = classic_palette();
+        let palette = dim_palette();
         for (i, zone) in [Zone::Z1, Zone::Z2, Zone::Z3, Zone::Z4, Zone::Z5]
             .into_iter()
             .enumerate()

@@ -57,22 +57,23 @@ pub fn action_bar(
 /// enabled (`zones_view` is the effective view, `None` with zones off), and the version,
 /// which keeps its place at the right edge because these hints always leave room for it.
 pub fn dashboard_action_bar(
-    bpm_visible: bool,
     rr_visible: bool,
     zones_view: Option<ViewMode>,
+    zones_enabled: bool,
 ) -> Table<'static> {
     let mut hints = vec!["[ctrl+c → exit]".to_string(), "[o → settings]".to_string()];
     if !matches!(zones_view, Some(ViewMode::Zones)) {
-        hints.push(if bpm_visible {
-            "[b → hide BPM]".to_string()
-        } else {
-            "[b → show BPM]".to_string()
-        });
         hints.push(if rr_visible {
             "[r → hide RR]".to_string()
         } else {
             "[r → show RR]".to_string()
         });
+    }
+    if zones_enabled {
+        hints.push("[z → bg off]".to_string());
+        hints.push("[t → theme]".to_string());
+    } else {
+        hints.push("[z → bg on]".to_string());
     }
     if let Some(view) = zones_view {
         hints.push(if view == ViewMode::Zones {
@@ -128,7 +129,7 @@ mod tests {
     /// with exit first - its exit key is Ctrl+C, not the device list's `q`.
     #[test]
     fn dashboard_bar_hints_the_settings_key_and_version() {
-        let rendered = render_line(dashboard_action_bar(true, true, None), 80);
+        let rendered = render_line(dashboard_action_bar(true, None, false), 80);
         assert!(
             rendered.contains("[ctrl+c → exit]"),
             "rendered: {rendered:?}"
@@ -151,23 +152,23 @@ mod tests {
         );
     }
 
-    /// The chart-toggle hints name the action the key currently performs, and the
-    /// version stays at the right edge in both states.
+    /// The RR-toggle hint names the action the key currently performs, and the version
+    /// stays at the right edge in both states. The BPM chart has no toggle to hint.
     #[test]
     fn dashboard_toggle_hints_flip_with_chart_visibility() {
-        let shown = render_line(dashboard_action_bar(true, true, None), 80);
-        let hidden = render_line(dashboard_action_bar(false, false, None), 80);
+        let shown = render_line(dashboard_action_bar(true, None, false), 80);
+        let hidden = render_line(dashboard_action_bar(false, None, false), 80);
         assert!(
-            shown.contains("[b → hide BPM]") && shown.contains("[r → hide RR]"),
-            "visible charts are hinted to be hidden: {shown:?}"
+            shown.contains("[r → hide RR]"),
+            "a visible RR chart is hinted to be hidden: {shown:?}"
         );
         assert!(
-            hidden.contains("[b → show BPM]") && hidden.contains("[r → show RR]"),
-            "hidden charts are hinted to be shown: {hidden:?}"
+            hidden.contains("[r → show RR]"),
+            "a hidden RR chart is hinted to be shown: {hidden:?}"
         );
         assert!(
-            !hidden.contains("hide"),
-            "no stale hide hint while the charts are hidden: {hidden:?}"
+            !shown.contains("[b →") && !hidden.contains("[b →"),
+            "the BPM chart has no toggle to hint: {shown:?} / {hidden:?}"
         );
         for rendered in [&shown, &hidden] {
             assert!(
@@ -181,13 +182,13 @@ mod tests {
     /// and back from the zones screen, and the hint disappears with zones disabled.
     #[test]
     fn dashboard_hints_the_view_switch_by_its_target() {
-        let bpm_view = render_line(dashboard_action_bar(true, true, Some(ViewMode::BpmRr)), 90);
+        let bpm_view = render_line(dashboard_action_bar(true, Some(ViewMode::BpmRr), true), 120);
         assert!(
             bpm_view.contains("[v → zones]"),
             "the BPM+RR view hints the switch to zones: {bpm_view:?}"
         );
 
-        let zone_view = render_line(dashboard_action_bar(true, true, Some(ViewMode::Zones)), 90);
+        let zone_view = render_line(dashboard_action_bar(true, Some(ViewMode::Zones), true), 120);
         assert!(
             zone_view.contains("[v → BPM+RR]"),
             "the zone view hints the switch back: {zone_view:?}"
@@ -197,15 +198,15 @@ mod tests {
             "the target hint never names the view the user is on: {bpm_view:?}"
         );
         assert!(
-            bpm_view.contains("[b → hide BPM]") && bpm_view.contains("[r → hide RR]"),
-            "the BPM+RR view hints its chart toggles: {bpm_view:?}"
+            bpm_view.contains("[r → hide RR]"),
+            "the BPM+RR view hints the RR toggle: {bpm_view:?}"
         );
         assert!(
-            !zone_view.contains("[b →") && !zone_view.contains("[r →"),
+            !zone_view.contains("[r →"),
             "the zone view has no chart toggle to hint: {zone_view:?}"
         );
 
-        let zones_off = render_line(dashboard_action_bar(true, true, None), 90);
+        let zones_off = render_line(dashboard_action_bar(true, None, false), 120);
         assert!(
             !zones_off.contains("[v →"),
             "no view hint while zones are disabled: {zones_off:?}"

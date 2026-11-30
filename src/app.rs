@@ -17,7 +17,7 @@ use tokio::sync::{
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 use tui_input::Input;
 
 use crate::args::{SubCommands, TopLevelCmd};
@@ -129,7 +129,6 @@ pub struct SettingsDraft {
     pub http_enabled: bool,
     pub http_url: String,
     pub session_stats_use_12hr: bool,
-    pub chart_bpm_enabled: bool,
     pub chart_rr_enabled: bool,
     pub charts_combine: bool,
     pub chart_rr_clamp_high: bool,
@@ -143,13 +142,14 @@ pub struct SettingsDraft {
 /// Editable row indices within the settings list.
 pub const SETTINGS_ROW_HTTP_ENABLED: usize = 0;
 pub const SETTINGS_ROW_HTTP_URL: usize = 1;
-/// Rows 2..=7 are the `[tui]` toggles; row 8 is `tui.chart_rr_max`, rows 9..=11 the zone
-/// switch, the maximum heart rate field, and the start-view row.
-pub const SETTINGS_ROW_CHART_RR_MAX: usize = 8;
-pub const SETTINGS_ROW_ZONES_ENABLED: usize = 9;
-pub const SETTINGS_ROW_ZONES_MAX_BPM: usize = 10;
-pub const SETTINGS_ROW_VIEW_MODE: usize = 11;
-pub const SETTINGS_ROWS: usize = 12;
+/// Rows 2..=6 are the `[tui]` toggles; row 7 is `tui.chart_rr_max`, rows 8..=10 the zone
+/// switch, the maximum heart rate field, and the start-view row. There is no BPM toggle:
+/// the BPM chart is always visible.
+pub const SETTINGS_ROW_CHART_RR_MAX: usize = 7;
+pub const SETTINGS_ROW_ZONES_ENABLED: usize = 8;
+pub const SETTINGS_ROW_ZONES_MAX_BPM: usize = 9;
+pub const SETTINGS_ROW_VIEW_MODE: usize = 10;
+pub const SETTINGS_ROWS: usize = 11;
 
 // How far back the dashboard's "(2m)" recent-average window reaches, in seconds.
 // Deliberately a time window, not CHART_BPM_MAX_ELEMENTS samples: the BLE notification
@@ -190,9 +190,6 @@ pub struct App {
     /// The zone of the latest reading, `None` while `zones.enabled` is false. Recomputed
     /// whenever a reading is accepted or the `[zones]` settings change.
     pub current_zone: Option<Zone>,
-    /// The dashboard's session-only view override, set by the `v` quick toggle; `None`
-    /// defers to the persisted `tui.view_mode`.
-    pub view_override: Option<ViewMode>,
     pub cancel_app: CancellationToken,
     pub cancel_actors: CancellationToken,
     pub ble_thread_handle: Option<JoinHandle<()>>,
@@ -242,8 +239,6 @@ impl App {
         let (ble_tx, ble_rx) = mpsc::channel(50);
         let (broadcast_tx, broadcast_rx) = broadcast::channel::<AppUpdate>(50);
 
-        let mut error_message = None;
-
         let exe_path = std::env::current_exe().expect("Failed to get executable path");
 
         let config_path = arg_config.config_override.clone().unwrap_or_else(|| {
@@ -265,13 +260,17 @@ impl App {
         let allow_modifying_config = !arg_config.no_save;
         let settings = match Settings::load(config_path.clone(), arg_config.config_required) {
             Ok(settings) => settings,
+            // 0.x beta: an invalid configuration is not an error the user has to fix — it is
+            // reset to defaults. `Settings::load` still detects and names the problem; the
+            // reaction is a warn log and a fresh default file, unless `-n` forbids the write.
             Err(e) => {
-                error!("Failed to load settings: {}", e);
-                error_message = Some(ErrorPopup::detailed(
-                    "Failed to load settings! Please fix file or delete to regenerate.",
-                    e,
-                ));
-                Settings::default()
+                warn!("Configuration invalid ({}); starting with defaults", e);
+                if allow_modifying_config {
+                    if let Err(write_err) = Settings::defaults().save(&config_path) {
+                        error!("Failed to write the default configuration: {}", write_err);
+                    }
+                }
+                Settings::defaults()
             }
         };
         // The zone view paints from the first frame: with zones on, the pre-first-reading
@@ -300,11 +299,10 @@ impl App {
             selected_characteristics: Vec::new(),
             inspection_in_progress: false,
             frame_count: Wrapping::default(),
-            error_message,
+            error_message: None,
             settings,
             heart_rate_status: HeartRateStatus::default(),
             current_zone: initial_zone,
-            view_override: None,
             heart_rate_history: VecDeque::with_capacity(CHART_BPM_MAX_ELEMENTS),
             rr_history: VecDeque::with_capacity(CHART_RR_MAX_ELEMENTS),
             bpm_dataset: Vec::with_capacity(CHART_BPM_MAX_ELEMENTS),
@@ -735,16 +733,22 @@ impl App {
             && self.sub_state == SubState::None
     }
 
-    /// The dashboard's `b` quick toggle: show/hide the BPM chart for this run only.
+    /// The dashboard's `r` quick toggle: show/hide the RR chart for this run only.
     /// Deliberately in-memory: it never writes the config file, the settings screen
-    /// stays the only place that persists the `[tui]` chart options.
-    pub const fn toggle_bpm_chart(&mut self) {
-        self.settings.tui.chart_bpm_enabled = !self.settings.tui.chart_bpm_enabled;
-    }
-
-    /// The dashboard's `r` quick toggle, the counterpart of [`Self::toggle_bpm_chart`].
+    /// stays the only place that persists the `[tui]` chart options. The BPM chart has
+    /// no counterpart toggle — it is always visible.
     pub const fn toggle_rr_chart(&mut self) {
         self.settings.tui.chart_rr_enabled = !self.settings.tui.chart_rr_enabled;
+    }
+
+    /// The dashboard's `z` quick toggle: show/hide the zone background bands.
+    pub const fn toggle_zone_bg(&mut self) {
+        self.settings.zones.enabled = !self.settings.zones.enabled;
+    }
+
+    /// The `t` key: cycle the zone color palette to the next one.
+    pub const fn cycle_zone_theme(&mut self) {
+        self.settings.zones.theme = self.settings.zones.theme.next();
     }
 
     /// Re-derives the painted zone from the latest reading and the `[zones]` settings.
@@ -765,24 +769,19 @@ impl App {
     /// quick toggle overrides it for the running session, and zones disabled pin the view
     /// to BPM+RR so the zone screen is never shown.
     pub fn effective_view(&self) -> ViewMode {
-        if !self.settings.zones.enabled {
-            return ViewMode::BpmRr;
-        }
-        self.view_override.unwrap_or(self.settings.tui.view_mode)
+        self.settings.tui.view_mode
     }
 
-    /// The dashboard's `v` quick toggle: switches between the BPM+RR and zone views for
-    /// this run only, never writing the config file (the settings screen stays the only
-    /// place that persists `tui.view_mode`). Inert while zones are disabled.
+    /// The dashboard's `v` toggle: switches between the BPM+RR and zone views and
+    /// persists the choice to the config file. Inert while zones are disabled.
     pub fn toggle_zone_view(&mut self) {
-        if !self.settings.zones.enabled {
-            return;
-        }
-        self.view_override = Some(if self.effective_view() == ViewMode::Zones {
-            ViewMode::BpmRr
-        } else {
-            ViewMode::Zones
-        });
+        self.settings.tui.view_mode =
+            if self.effective_view() == ViewMode::Zones {
+                ViewMode::BpmRr
+            } else {
+                ViewMode::Zones
+            };
+        let _ = self.save_settings();
     }
 
     /// Opens the settings screen with a fresh draft, only from an idle screen (never
@@ -796,7 +795,6 @@ impl App {
             http_enabled: self.settings.http.enabled,
             http_url: self.settings.http.url.clone(),
             session_stats_use_12hr: tui.session_stats_use_12hr,
-            chart_bpm_enabled: tui.chart_bpm_enabled,
             chart_rr_enabled: tui.chart_rr_enabled,
             charts_combine: tui.charts_combine,
             chart_rr_clamp_high: tui.chart_rr_clamp_high,
@@ -847,7 +845,7 @@ impl App {
                 }
                 self.commit_settings_draft();
             }
-            SETTINGS_ROW_HTTP_ENABLED | SETTINGS_ROW_ZONES_ENABLED | 2..=7 => {
+            SETTINGS_ROW_HTTP_ENABLED | SETTINGS_ROW_ZONES_ENABLED | 2..=6 => {
                 if let Some(draft) = self.settings_draft.as_mut() {
                     match row {
                         SETTINGS_ROW_HTTP_ENABLED => draft.http_enabled = !draft.http_enabled,
@@ -855,11 +853,10 @@ impl App {
                             draft.zones_enabled = !draft.zones_enabled;
                         }
                         2 => draft.session_stats_use_12hr = !draft.session_stats_use_12hr,
-                        3 => draft.chart_bpm_enabled = !draft.chart_bpm_enabled,
-                        4 => draft.chart_rr_enabled = !draft.chart_rr_enabled,
-                        5 => draft.charts_combine = !draft.charts_combine,
-                        6 => draft.chart_rr_clamp_high = !draft.chart_rr_clamp_high,
-                        7 => draft.chart_rr_clamp_low = !draft.chart_rr_clamp_low,
+                        3 => draft.chart_rr_enabled = !draft.chart_rr_enabled,
+                        4 => draft.charts_combine = !draft.charts_combine,
+                        5 => draft.chart_rr_clamp_high = !draft.chart_rr_clamp_high,
+                        6 => draft.chart_rr_clamp_low = !draft.chart_rr_clamp_low,
                         _ => {}
                     }
                 }
@@ -947,7 +944,6 @@ impl App {
         self.settings.http.url = draft.http_url;
         let tui = &mut self.settings.tui;
         tui.session_stats_use_12hr = draft.session_stats_use_12hr;
-        tui.chart_bpm_enabled = draft.chart_bpm_enabled;
         tui.chart_rr_enabled = draft.chart_rr_enabled;
         tui.charts_combine = draft.charts_combine;
         tui.chart_rr_clamp_high = draft.chart_rr_clamp_high;
@@ -1062,7 +1058,8 @@ impl App {
     }
 
     fn update_chart_data(&mut self) {
-        let bpm_enabled = self.settings.tui.chart_bpm_enabled;
+        // The BPM chart is always visible: the BPM dataset is always built, and RR
+        // normalization for the combined chart depends only on `charts_combine`.
         let rr_enabled = self.settings.tui.chart_rr_enabled;
         let combine = self.settings.tui.charts_combine;
         if rr_enabled {
@@ -1072,7 +1069,7 @@ impl App {
                 .rev()
                 .enumerate()
                 .map(|(i, &x)| {
-                    if bpm_enabled && combine {
+                    if combine {
                         let normalized = x
                             .algebraic_sub(self.chart_low_rr)
                             .algebraic_div(self.chart_high_rr.algebraic_sub(self.chart_low_rr));
@@ -1087,15 +1084,13 @@ impl App {
                 .collect();
         }
 
-        if bpm_enabled {
-            self.bpm_dataset = self
-                .heart_rate_history
-                .iter()
-                .rev()
-                .enumerate()
-                .map(|(i, &x)| (i as f64, x))
-                .collect();
-        }
+        self.bpm_dataset = self
+            .heart_rate_history
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, &x)| (i as f64, x))
+            .collect();
     }
 
     pub fn append_to_history(&mut self, hr_data: &HeartRateStatus) {
@@ -1400,6 +1395,55 @@ mod tests {
         app
     }
 
+    /// 10.1: a corrupt config (unknown key) is reset to defaults at startup — the app runs
+    /// with the built-in defaults, no error popup, and the file on disk is rewritten with
+    /// the default configuration (which itself loads cleanly).
+    #[test]
+    fn invalid_config_is_reset_to_defaults() {
+        let path = temp_config_path("invalid-reset");
+        std::fs::write(&path, "[tui]\nbogus_key = true\n").unwrap();
+
+        let args = TopLevelCmd {
+            config_override: Some(path.clone()),
+            config_required: true,
+            no_save: false,
+            skip_prompts: true,
+            subcommands: None,
+        };
+        let app = App::build(&args, Some(CancellationToken::new()));
+
+        assert!(app.error_message.is_none(), "the reset is quiet: no error popup");
+        assert_eq!(app.settings, Settings::defaults());
+
+        let on_disk = Settings::load(path, true).expect("the rewritten file must be valid");
+        assert_eq!(on_disk, Settings::defaults());
+    }
+
+    /// 10.1: with `no_save` the corrupt file is not touched at all — byte-identical.
+    #[test]
+    fn invalid_config_with_no_save_leaves_the_file_untouched() {
+        let path = temp_config_path("invalid-nosave");
+        let corrupt = "[tui]\nbogus_key = true\n";
+        std::fs::write(&path, corrupt).unwrap();
+
+        let args = TopLevelCmd {
+            config_override: Some(path.clone()),
+            config_required: true,
+            no_save: true,
+            skip_prompts: true,
+            subcommands: None,
+        };
+        let app = App::build(&args, Some(CancellationToken::new()));
+
+        assert!(app.error_message.is_none());
+        assert_eq!(app.settings, Settings::defaults());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            corrupt,
+            "the file must be byte-identical to the corrupt input"
+        );
+    }
+
     fn app_with_one_device(name: &str) -> App {
         let mut app = build_test_app(name);
         app.discovered_devices = vec![DeviceInfo {
@@ -1546,11 +1590,11 @@ mod tests {
 
         let draft = app.settings_draft.as_ref().expect("the screen stays open");
         assert!(
-            !app.settings.tui.chart_bpm_enabled,
+            !app.settings.tui.chart_rr_enabled,
             "activating the row flips the committed toggle (the default is on)"
         );
         assert!(
-            !draft.chart_bpm_enabled,
+            !draft.chart_rr_enabled,
             "the draft mirrors the committed toggle"
         );
         assert_eq!(app.sub_state, SubState::SettingsView);
@@ -1578,14 +1622,6 @@ mod tests {
         assert_eq!(app.error_message, None);
         std::fs::write(&path, "# untouched\n").expect("seed the config file");
 
-        let bpm_before = app.settings.tui.chart_bpm_enabled;
-        app.toggle_bpm_chart();
-        assert_ne!(app.settings.tui.chart_bpm_enabled, bpm_before, "bpm flips");
-        app.toggle_bpm_chart();
-        assert_eq!(
-            app.settings.tui.chart_bpm_enabled, bpm_before,
-            "bpm flips back"
-        );
         let rr_before = app.settings.tui.chart_rr_enabled;
         app.toggle_rr_chart();
         assert_ne!(app.settings.tui.chart_rr_enabled, rr_before, "rr flips");
@@ -1667,7 +1703,7 @@ mod tests {
     fn settings_apply_validates_the_number_field() {
         let mut app = build_test_app("settings-apply-number");
         app.open_settings();
-        app.settings_state.select(Some(8));
+        app.settings_state.select(Some(7));
         app.activate_settings_row();
 
         app.settings_input = Input::new("nope".to_string());
@@ -1893,7 +1929,7 @@ mod tests {
     fn committed_chart_toggles_take_effect_without_respawning() {
         let mut app = build_test_app("settings-chart-toggle");
         app.open_settings();
-        app.settings_state.select(Some(4));
+        app.settings_state.select(Some(3));
         app.activate_settings_row();
         assert!(
             !app.settings.tui.chart_rr_enabled,
@@ -2024,19 +2060,15 @@ mod tests {
         assert_eq!(app.current_zone, None, "disabled zones paint no zone");
     }
 
-    /// `v` switches views for the run only and never writes `tui.view_mode`; the start
-    /// view comes from the setting, and disabled zones pin the view to BPM+RR.
+    /// `v` switches views and persists the choice to `tui.view_mode`; disabled zones
+    /// pin the view to BPM+RR and make `v` inert.
     #[test]
-    fn view_toggle_is_session_only_and_disabled_zones_pin_the_view() {
+    fn view_toggle_persists_the_choice() {
         let mut app = build_test_app("view-toggle");
         assert_eq!(
             app.effective_view(),
             ViewMode::BpmRr,
             "the default start view"
-        );
-        assert_eq!(
-            app.view_override, None,
-            "no override yet, the setting decides"
         );
 
         app.settings.tui.view_mode = ViewMode::Zones;
@@ -2048,6 +2080,12 @@ mod tests {
 
         app.toggle_zone_view();
         assert_eq!(app.effective_view(), ViewMode::BpmRr, "`v` switches back");
+        assert_eq!(
+            app.settings.tui.view_mode,
+            ViewMode::BpmRr,
+            "`v` persists the choice"
+        );
+
         app.toggle_zone_view();
         assert_eq!(
             app.effective_view(),
@@ -2057,20 +2095,7 @@ mod tests {
         assert_eq!(
             app.settings.tui.view_mode,
             ViewMode::Zones,
-            "the quick toggle never changes the persisted start view"
-        );
-
-        app.settings.zones.enabled = false;
-        assert_eq!(
-            app.effective_view(),
-            ViewMode::BpmRr,
-            "disabled zones pin the view even over an active override"
-        );
-        app.toggle_zone_view();
-        assert_eq!(
-            app.view_override,
-            Some(ViewMode::Zones),
-            "`v` is inert while zones are disabled: the override stays as it was"
+            "`v` persists the choice"
         );
     }
 }

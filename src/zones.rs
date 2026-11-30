@@ -4,8 +4,6 @@
 
 use ratatui::style::Color;
 
-use crate::widgets::theme;
-
 /// The five training zones, ordered from easiest to hardest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Zone {
@@ -91,17 +89,58 @@ impl Boundaries {
     }
 }
 
-/// The `classic` zone palette: Z1 gray, Z2 blue, Z3 green, Z4 orange, Z5 red. The
-/// blue/green/orange/red values are the app's existing role colors, so a zone color
-/// means the same thing everywhere it appears.
-pub const fn classic_palette() -> [Color; 5] {
+/// Dim palette: muted versions of the classic hues, suited to dark backgrounds.
+pub const fn dim_palette() -> [Color; 5] {
     [
-        Color::DarkGray,
-        theme::BLUE,
-        theme::GREEN,
-        theme::ORANGE,
-        theme::RED,
+        Color::Rgb(0x4a, 0x4a, 0x4a),
+        Color::Rgb(0x4a, 0x6a, 0x7a),
+        Color::Rgb(0x4a, 0x6a, 0x4a),
+        Color::Rgb(0x6a, 0x5a, 0x3a),
+        Color::Rgb(0x6a, 0x4a, 0x4a),
     ]
+}
+
+/// Darker palette: one step darker than dim.
+pub const fn darker_palette() -> [Color; 5] {
+    [
+        Color::Rgb(0x3a, 0x3a, 0x3a),
+        Color::Rgb(0x3a, 0x5a, 0x6a),
+        Color::Rgb(0x3a, 0x5a, 0x3a),
+        Color::Rgb(0x5a, 0x4a, 0x2a),
+        Color::Rgb(0x5a, 0x3a, 0x3a),
+    ]
+}
+
+/// Darkest palette: very dark, barely visible bands.
+pub const fn darkest_palette() -> [Color; 5] {
+    [
+        Color::Rgb(0x2a, 0x2a, 0x2a),
+        Color::Rgb(0x2a, 0x4a, 0x5a),
+        Color::Rgb(0x2a, 0x4a, 0x2a),
+        Color::Rgb(0x4a, 0x3a, 0x1a),
+        Color::Rgb(0x4a, 0x2a, 0x2a),
+    ]
+}
+
+/// Ghost palette: the faintest, a subtle hint of color.
+pub const fn ghost_palette() -> [Color; 5] {
+    [
+        Color::Rgb(0x22, 0x22, 0x22),
+        Color::Rgb(0x22, 0x3a, 0x4a),
+        Color::Rgb(0x22, 0x3a, 0x22),
+        Color::Rgb(0x3a, 0x2a, 0x12),
+        Color::Rgb(0x3a, 0x22, 0x22),
+    ]
+}
+
+/// The palette selected by `theme` index (0 = dim … 3 = ghost).
+pub fn palette(theme: u8) -> [Color; 5] {
+    match theme {
+        0 => dim_palette(),
+        1 => darker_palette(),
+        2 => darkest_palette(),
+        _ => ghost_palette(),
+    }
 }
 
 #[cfg(test)]
@@ -163,8 +202,8 @@ mod tests {
     }
 
     #[test]
-    fn classic_palette_has_five_distinct_colors_at_zone_indices() {
-        let palette = classic_palette();
+    fn dim_palette_has_five_distinct_colors() {
+        let palette = dim_palette();
         for (a, color_a) in palette.iter().enumerate() {
             for (b, color_b) in palette.iter().enumerate() {
                 if a != b {
@@ -172,10 +211,5 @@ mod tests {
                 }
             }
         }
-        assert_eq!(palette[Zone::Z1.index()], Color::DarkGray);
-        assert_eq!(palette[Zone::Z2.index()], theme::BLUE);
-        assert_eq!(palette[Zone::Z3.index()], theme::GREEN);
-        assert_eq!(palette[Zone::Z4.index()], theme::ORANGE);
-        assert_eq!(palette[Zone::Z5.index()], theme::RED);
     }
 }
