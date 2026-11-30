@@ -7,3 +7,4 @@ pub mod inspect_overlay;
 pub mod prompts;
 pub mod settings;
 pub mod theme;
+pub mod zone_view;

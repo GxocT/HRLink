@@ -70,8 +70,9 @@ pub fn render(app: &mut App, f: &mut Frame) {
             heart_rate_display(app, f, hr_area);
             f.render_widget(
                 dashboard_action_bar(
-                    app.settings.tui.chart_bpm_enabled,
                     app.settings.tui.chart_rr_enabled,
+                    Some(app.effective_view()),
+                    app.settings.zones.enabled,
                 ),
                 hint_area,
             );

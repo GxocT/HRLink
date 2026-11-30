@@ -17,7 +17,7 @@ use tokio::sync::{
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 use tui_input::Input;
 
 use crate::args::{SubCommands, TopLevelCmd};
@@ -26,9 +26,10 @@ use crate::errors::AppError;
 use crate::heart_rate::ble::HEART_RATE_SERVICE_UUID;
 use crate::heart_rate::dummy::dummy_thread;
 use crate::http::http_publish_thread;
-use crate::settings::{HttpUrlParts, Settings};
+use crate::settings::{HttpUrlParts, Settings, ViewMode, ZONE_MAX_BPM_RANGE};
 use crate::ui::table_state_scroll;
 use crate::widgets::prompts::SavePromptChoice;
+use crate::zones::{Boundaries, Zone};
 use crate::{
     heart_rate::HeartRateStatus,
     heart_rate::ble::start_notification_thread,
@@ -128,19 +129,27 @@ pub struct SettingsDraft {
     pub http_enabled: bool,
     pub http_url: String,
     pub session_stats_use_12hr: bool,
-    pub chart_bpm_enabled: bool,
     pub chart_rr_enabled: bool,
     pub charts_combine: bool,
     pub chart_rr_clamp_high: bool,
     pub chart_rr_clamp_low: bool,
     pub chart_rr_max: f64,
+    pub zones_enabled: bool,
+    pub zones_max_bpm: u16,
+    pub view_mode: ViewMode,
 }
 
 /// Editable row indices within the settings list.
 pub const SETTINGS_ROW_HTTP_ENABLED: usize = 0;
 pub const SETTINGS_ROW_HTTP_URL: usize = 1;
-/// Rows 2..=7 are the `[tui]` toggles; row 8 is `tui.chart_rr_max`.
-pub const SETTINGS_ROWS: usize = 9;
+/// Rows 2..=6 are the `[tui]` toggles; row 7 is `tui.chart_rr_max`, rows 8..=10 the zone
+/// switch, the maximum heart rate field, and the start-view row. There is no BPM toggle:
+/// the BPM chart is always visible.
+pub const SETTINGS_ROW_CHART_RR_MAX: usize = 7;
+pub const SETTINGS_ROW_ZONES_ENABLED: usize = 8;
+pub const SETTINGS_ROW_ZONES_MAX_BPM: usize = 9;
+pub const SETTINGS_ROW_VIEW_MODE: usize = 10;
+pub const SETTINGS_ROWS: usize = 11;
 
 // How far back the dashboard's "(2m)" recent-average window reaches, in seconds.
 // Deliberately a time window, not CHART_BPM_MAX_ELEMENTS samples: the BLE notification
@@ -178,6 +187,9 @@ pub struct App {
     pub frame_count: Wrapping<usize>,
     pub settings: Settings,
     pub heart_rate_status: HeartRateStatus,
+    /// The zone of the latest reading, `None` while `zones.enabled` is false. Recomputed
+    /// whenever a reading is accepted or the `[zones]` settings change.
+    pub current_zone: Option<Zone>,
     pub cancel_app: CancellationToken,
     pub cancel_actors: CancellationToken,
     pub ble_thread_handle: Option<JoinHandle<()>>,
@@ -227,8 +239,6 @@ impl App {
         let (ble_tx, ble_rx) = mpsc::channel(50);
         let (broadcast_tx, broadcast_rx) = broadcast::channel::<AppUpdate>(50);
 
-        let mut error_message = None;
-
         let exe_path = std::env::current_exe().expect("Failed to get executable path");
 
         let config_path = arg_config.config_override.clone().unwrap_or_else(|| {
@@ -250,14 +260,25 @@ impl App {
         let allow_modifying_config = !arg_config.no_save;
         let settings = match Settings::load(config_path.clone(), arg_config.config_required) {
             Ok(settings) => settings,
+            // 0.x beta: an invalid configuration is not an error the user has to fix — it is
+            // reset to defaults. `Settings::load` still detects and names the problem; the
+            // reaction is a warn log and a fresh default file, unless `-n` forbids the write.
             Err(e) => {
-                error!("Failed to load settings: {}", e);
-                error_message = Some(ErrorPopup::detailed(
-                    "Failed to load settings! Please fix file or delete to regenerate.",
-                    e,
-                ));
-                Settings::default()
+                warn!("Configuration invalid ({}); starting with defaults", e);
+                if allow_modifying_config {
+                    if let Err(write_err) = Settings::defaults().save(&config_path) {
+                        error!("Failed to write the default configuration: {}", write_err);
+                    }
+                }
+                Settings::defaults()
             }
+        };
+        // The zone view paints from the first frame: with zones on, the pre-first-reading
+        // state is the 0 BPM reading's zone.
+        let initial_zone = if settings.zones.enabled {
+            Some(Boundaries::from_max_bpm(settings.zones.max_bpm).zone_of(0.0))
+        } else {
+            None
         };
         Self {
             ble_tx,
@@ -278,9 +299,10 @@ impl App {
             selected_characteristics: Vec::new(),
             inspection_in_progress: false,
             frame_count: Wrapping::default(),
-            error_message,
+            error_message: None,
             settings,
             heart_rate_status: HeartRateStatus::default(),
+            current_zone: initial_zone,
             heart_rate_history: VecDeque::with_capacity(CHART_BPM_MAX_ELEMENTS),
             rr_history: VecDeque::with_capacity(CHART_RR_MAX_ELEMENTS),
             bpm_dataset: Vec::with_capacity(CHART_BPM_MAX_ELEMENTS),
@@ -381,6 +403,7 @@ impl App {
                             self.append_to_history(&data);
                         }
                         self.heart_rate_status = data;
+                        self.recompute_zone();
                     }
                     AppUpdate::Error(error) => self.handle_error_update(error),
                     AppUpdate::HttpReady(url) => {
@@ -710,16 +733,55 @@ impl App {
             && self.sub_state == SubState::None
     }
 
-    /// The dashboard's `b` quick toggle: show/hide the BPM chart for this run only.
+    /// The dashboard's `r` quick toggle: show/hide the RR chart for this run only.
     /// Deliberately in-memory: it never writes the config file, the settings screen
-    /// stays the only place that persists the `[tui]` chart options.
-    pub const fn toggle_bpm_chart(&mut self) {
-        self.settings.tui.chart_bpm_enabled = !self.settings.tui.chart_bpm_enabled;
-    }
-
-    /// The dashboard's `r` quick toggle, the counterpart of [`Self::toggle_bpm_chart`].
+    /// stays the only place that persists the `[tui]` chart options. The BPM chart has
+    /// no counterpart toggle — it is always visible.
     pub const fn toggle_rr_chart(&mut self) {
         self.settings.tui.chart_rr_enabled = !self.settings.tui.chart_rr_enabled;
+    }
+
+    /// The dashboard's `z` quick toggle: show/hide the zone background bands.
+    pub const fn toggle_zone_bg(&mut self) {
+        self.settings.zones.enabled = !self.settings.zones.enabled;
+    }
+
+    /// The `t` key: cycle the zone color palette to the next one.
+    pub const fn cycle_zone_theme(&mut self) {
+        self.settings.zones.theme = self.settings.zones.theme.next();
+    }
+
+    /// Re-derives the painted zone from the latest reading and the `[zones]` settings.
+    /// While zones are disabled there is no zone to paint, so the value is `None` and the
+    /// zone view stays unreachable. Called on every accepted reading and whenever the
+    /// `[zones]` settings change.
+    pub fn recompute_zone(&mut self) {
+        if !self.settings.zones.enabled {
+            self.current_zone = None;
+            return;
+        }
+        let boundaries = Boundaries::from_max_bpm(self.settings.zones.max_bpm);
+        self.current_zone =
+            Some(boundaries.zone_of(f64::from(self.heart_rate_status.heart_rate_bpm)));
+    }
+
+    /// The dashboard screen to render: the persisted `tui.view_mode` is the start, the `v`
+    /// quick toggle overrides it for the running session, and zones disabled pin the view
+    /// to BPM+RR so the zone screen is never shown.
+    pub fn effective_view(&self) -> ViewMode {
+        self.settings.tui.view_mode
+    }
+
+    /// The dashboard's `v` toggle: switches between the BPM+RR and zone views and
+    /// persists the choice to the config file. Inert while zones are disabled.
+    pub fn toggle_zone_view(&mut self) {
+        self.settings.tui.view_mode =
+            if self.effective_view() == ViewMode::Zones {
+                ViewMode::BpmRr
+            } else {
+                ViewMode::Zones
+            };
+        let _ = self.save_settings();
     }
 
     /// Opens the settings screen with a fresh draft, only from an idle screen (never
@@ -733,12 +795,14 @@ impl App {
             http_enabled: self.settings.http.enabled,
             http_url: self.settings.http.url.clone(),
             session_stats_use_12hr: tui.session_stats_use_12hr,
-            chart_bpm_enabled: tui.chart_bpm_enabled,
             chart_rr_enabled: tui.chart_rr_enabled,
             charts_combine: tui.charts_combine,
             chart_rr_clamp_high: tui.chart_rr_clamp_high,
             chart_rr_clamp_low: tui.chart_rr_clamp_low,
             chart_rr_max: tui.chart_rr_max,
+            zones_enabled: self.settings.zones.enabled,
+            zones_max_bpm: self.settings.zones.max_bpm,
+            view_mode: tui.view_mode,
         });
         self.settings_state.select(Some(0));
         self.settings_error = None;
@@ -752,45 +816,54 @@ impl App {
         self.sub_state = SubState::None;
     }
 
-    /// Activates the selected settings row: toggles flip and commit immediately,
-    /// text rows open the field for editing.
+    /// Activates the selected settings row: toggles (and the view-mode row) flip and
+    /// commit immediately, text rows open the field for editing.
     pub fn activate_settings_row(&mut self) {
         if self.settings_draft.is_none() {
             return;
         }
         let row = self.settings_state.selected().unwrap_or(0);
-        let toggled = match row {
-            SETTINGS_ROW_HTTP_ENABLED | 2..=7 => true,
-            SETTINGS_ROW_HTTP_URL | 8 => {
+        match row {
+            SETTINGS_ROW_HTTP_URL | SETTINGS_ROW_CHART_RR_MAX | SETTINGS_ROW_ZONES_MAX_BPM => {
                 let draft = self.settings_draft.as_ref().expect("checked above");
-                let value = if row == SETTINGS_ROW_HTTP_URL {
-                    draft.http_url.clone()
-                } else {
-                    draft.chart_rr_max.to_string()
+                let value = match row {
+                    SETTINGS_ROW_HTTP_URL => draft.http_url.clone(),
+                    SETTINGS_ROW_ZONES_MAX_BPM => draft.zones_max_bpm.to_string(),
+                    _ => draft.chart_rr_max.to_string(),
                 };
                 self.settings_input = Input::new(value);
                 self.settings_error = None;
                 self.sub_state = SubState::SettingsEdit;
-                return;
             }
-            _ => false,
-        };
-        if !toggled {
-            return;
-        }
-        if let Some(draft) = self.settings_draft.as_mut() {
-            match row {
-                SETTINGS_ROW_HTTP_ENABLED => draft.http_enabled = !draft.http_enabled,
-                2 => draft.session_stats_use_12hr = !draft.session_stats_use_12hr,
-                3 => draft.chart_bpm_enabled = !draft.chart_bpm_enabled,
-                4 => draft.chart_rr_enabled = !draft.chart_rr_enabled,
-                5 => draft.charts_combine = !draft.charts_combine,
-                6 => draft.chart_rr_clamp_high = !draft.chart_rr_clamp_high,
-                7 => draft.chart_rr_clamp_low = !draft.chart_rr_clamp_low,
-                _ => {}
+            SETTINGS_ROW_VIEW_MODE => {
+                if let Some(draft) = self.settings_draft.as_mut() {
+                    draft.view_mode = if draft.view_mode == ViewMode::Zones {
+                        ViewMode::BpmRr
+                    } else {
+                        ViewMode::Zones
+                    };
+                }
+                self.commit_settings_draft();
             }
+            SETTINGS_ROW_HTTP_ENABLED | SETTINGS_ROW_ZONES_ENABLED | 2..=6 => {
+                if let Some(draft) = self.settings_draft.as_mut() {
+                    match row {
+                        SETTINGS_ROW_HTTP_ENABLED => draft.http_enabled = !draft.http_enabled,
+                        SETTINGS_ROW_ZONES_ENABLED => {
+                            draft.zones_enabled = !draft.zones_enabled;
+                        }
+                        2 => draft.session_stats_use_12hr = !draft.session_stats_use_12hr,
+                        3 => draft.chart_rr_enabled = !draft.chart_rr_enabled,
+                        4 => draft.charts_combine = !draft.charts_combine,
+                        5 => draft.chart_rr_clamp_high = !draft.chart_rr_clamp_high,
+                        6 => draft.chart_rr_clamp_low = !draft.chart_rr_clamp_low,
+                        _ => {}
+                    }
+                }
+                self.commit_settings_draft();
+            }
+            _ => {}
         }
-        self.commit_settings_draft();
     }
 
     /// Abandons the active text field: the draft keeps its previous value.
@@ -809,6 +882,21 @@ impl App {
             HttpUrlParts::parse_field(&value)
                 .map(|parts| parts.stored())
                 .map_err(|err| err.to_string())
+        } else if row == SETTINGS_ROW_ZONES_MAX_BPM {
+            // A whole number inside the accepted range, or an inline error naming the
+            // rejected value; the previous maximum and the painted zone stay untouched.
+            value
+                .parse::<u16>()
+                .ok()
+                .filter(|value| ZONE_MAX_BPM_RANGE.contains(value))
+                .map(|value| value.to_string())
+                .ok_or_else(|| {
+                    format!(
+                        "expected a whole number of BPM in the range {}-{}, got {value}",
+                        ZONE_MAX_BPM_RANGE.start(),
+                        ZONE_MAX_BPM_RANGE.end()
+                    )
+                })
         } else {
             value
                 .parse::<f64>()
@@ -830,6 +918,8 @@ impl App {
         if let Some(draft) = self.settings_draft.as_mut() {
             if row == SETTINGS_ROW_HTTP_URL {
                 draft.http_url = new_value;
+            } else if row == SETTINGS_ROW_ZONES_MAX_BPM {
+                draft.zones_max_bpm = new_value.parse::<u16>().unwrap_or(draft.zones_max_bpm);
             } else if let Ok(parsed) = new_value.parse::<f64>() {
                 draft.chart_rr_max = parsed;
             }
@@ -854,12 +944,19 @@ impl App {
         self.settings.http.url = draft.http_url;
         let tui = &mut self.settings.tui;
         tui.session_stats_use_12hr = draft.session_stats_use_12hr;
-        tui.chart_bpm_enabled = draft.chart_bpm_enabled;
         tui.chart_rr_enabled = draft.chart_rr_enabled;
         tui.charts_combine = draft.charts_combine;
         tui.chart_rr_clamp_high = draft.chart_rr_clamp_high;
         tui.chart_rr_clamp_low = draft.chart_rr_clamp_low;
         tui.chart_rr_max = draft.chart_rr_max;
+        tui.view_mode = draft.view_mode;
+
+        let zones = &mut self.settings.zones;
+        zones.enabled = draft.zones_enabled;
+        zones.max_bpm = draft.zones_max_bpm;
+
+        // The painted zone depends on `[zones]`: re-derive it from the latest reading.
+        self.recompute_zone();
 
         self.try_save_settings();
         if http_changed {
@@ -961,7 +1058,8 @@ impl App {
     }
 
     fn update_chart_data(&mut self) {
-        let bpm_enabled = self.settings.tui.chart_bpm_enabled;
+        // The BPM chart is always visible: the BPM dataset is always built, and RR
+        // normalization for the combined chart depends only on `charts_combine`.
         let rr_enabled = self.settings.tui.chart_rr_enabled;
         let combine = self.settings.tui.charts_combine;
         if rr_enabled {
@@ -971,7 +1069,7 @@ impl App {
                 .rev()
                 .enumerate()
                 .map(|(i, &x)| {
-                    if bpm_enabled && combine {
+                    if combine {
                         let normalized = x
                             .algebraic_sub(self.chart_low_rr)
                             .algebraic_div(self.chart_high_rr.algebraic_sub(self.chart_low_rr));
@@ -986,15 +1084,13 @@ impl App {
                 .collect();
         }
 
-        if bpm_enabled {
-            self.bpm_dataset = self
-                .heart_rate_history
-                .iter()
-                .rev()
-                .enumerate()
-                .map(|(i, &x)| (i as f64, x))
-                .collect();
-        }
+        self.bpm_dataset = self
+            .heart_rate_history
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, &x)| (i as f64, x))
+            .collect();
     }
 
     pub fn append_to_history(&mut self, hr_data: &HeartRateStatus) {
@@ -1299,6 +1395,55 @@ mod tests {
         app
     }
 
+    /// 10.1: a corrupt config (unknown key) is reset to defaults at startup — the app runs
+    /// with the built-in defaults, no error popup, and the file on disk is rewritten with
+    /// the default configuration (which itself loads cleanly).
+    #[test]
+    fn invalid_config_is_reset_to_defaults() {
+        let path = temp_config_path("invalid-reset");
+        std::fs::write(&path, "[tui]\nbogus_key = true\n").unwrap();
+
+        let args = TopLevelCmd {
+            config_override: Some(path.clone()),
+            config_required: true,
+            no_save: false,
+            skip_prompts: true,
+            subcommands: None,
+        };
+        let app = App::build(&args, Some(CancellationToken::new()));
+
+        assert!(app.error_message.is_none(), "the reset is quiet: no error popup");
+        assert_eq!(app.settings, Settings::defaults());
+
+        let on_disk = Settings::load(path, true).expect("the rewritten file must be valid");
+        assert_eq!(on_disk, Settings::defaults());
+    }
+
+    /// 10.1: with `no_save` the corrupt file is not touched at all — byte-identical.
+    #[test]
+    fn invalid_config_with_no_save_leaves_the_file_untouched() {
+        let path = temp_config_path("invalid-nosave");
+        let corrupt = "[tui]\nbogus_key = true\n";
+        std::fs::write(&path, corrupt).unwrap();
+
+        let args = TopLevelCmd {
+            config_override: Some(path.clone()),
+            config_required: true,
+            no_save: true,
+            skip_prompts: true,
+            subcommands: None,
+        };
+        let app = App::build(&args, Some(CancellationToken::new()));
+
+        assert!(app.error_message.is_none());
+        assert_eq!(app.settings, Settings::defaults());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            corrupt,
+            "the file must be byte-identical to the corrupt input"
+        );
+    }
+
     fn app_with_one_device(name: &str) -> App {
         let mut app = build_test_app(name);
         app.discovered_devices = vec![DeviceInfo {
@@ -1445,11 +1590,11 @@ mod tests {
 
         let draft = app.settings_draft.as_ref().expect("the screen stays open");
         assert!(
-            !app.settings.tui.chart_bpm_enabled,
+            !app.settings.tui.chart_rr_enabled,
             "activating the row flips the committed toggle (the default is on)"
         );
         assert!(
-            !draft.chart_bpm_enabled,
+            !draft.chart_rr_enabled,
             "the draft mirrors the committed toggle"
         );
         assert_eq!(app.sub_state, SubState::SettingsView);
@@ -1477,14 +1622,6 @@ mod tests {
         assert_eq!(app.error_message, None);
         std::fs::write(&path, "# untouched\n").expect("seed the config file");
 
-        let bpm_before = app.settings.tui.chart_bpm_enabled;
-        app.toggle_bpm_chart();
-        assert_ne!(app.settings.tui.chart_bpm_enabled, bpm_before, "bpm flips");
-        app.toggle_bpm_chart();
-        assert_eq!(
-            app.settings.tui.chart_bpm_enabled, bpm_before,
-            "bpm flips back"
-        );
         let rr_before = app.settings.tui.chart_rr_enabled;
         app.toggle_rr_chart();
         assert_ne!(app.settings.tui.chart_rr_enabled, rr_before, "rr flips");
@@ -1566,7 +1703,7 @@ mod tests {
     fn settings_apply_validates_the_number_field() {
         let mut app = build_test_app("settings-apply-number");
         app.open_settings();
-        app.settings_state.select(Some(8));
+        app.settings_state.select(Some(7));
         app.activate_settings_row();
 
         app.settings_input = Input::new("nope".to_string());
@@ -1579,6 +1716,135 @@ mod tests {
         app.apply_settings_field();
         assert_eq!(app.sub_state, SubState::SettingsView);
         assert_eq!(app.settings.tui.chart_rr_max, 1.5);
+    }
+
+    /// 6.1: the `zones.enabled` row is a toggle that commits through the usual rules:
+    /// the painted zone disappears and the view pins itself to BPM+RR.
+    #[test]
+    fn the_zones_enabled_row_toggles_and_pinnings_the_view() {
+        let mut app = build_test_app("settings-zones-toggle");
+        app.open_settings();
+        app.settings_state.select(Some(SETTINGS_ROW_ZONES_ENABLED));
+        app.activate_settings_row();
+
+        assert!(!app.settings.zones.enabled, "the toggle committed off");
+        let draft = app.settings_draft.as_ref().expect("the screen stays open");
+        assert!(!draft.zones_enabled, "the draft mirrors the toggle");
+        assert_eq!(app.current_zone, None, "disabled zones paint no zone");
+        assert_eq!(
+            app.effective_view(),
+            ViewMode::BpmRr,
+            "the view pins to BPM+RR"
+        );
+    }
+
+    /// 6.2: the `zones.max_bpm` field applies whole numbers in 100-250 and refuses
+    /// everything else with an error naming the value, keeping the previous maximum.
+    #[test]
+    fn the_zones_max_bpm_field_validates_and_applies() {
+        let mut app = build_test_app("settings-zones-max");
+        let max_before = app.settings.zones.max_bpm;
+        app.open_settings();
+        app.settings_state.select(Some(SETTINGS_ROW_ZONES_MAX_BPM));
+        app.activate_settings_row();
+        assert_eq!(
+            app.sub_state,
+            SubState::SettingsEdit,
+            "the row opens a field"
+        );
+
+        for rejected in ["300", "99", "15.5", "nope", ""] {
+            app.settings_input = Input::new(rejected.to_string());
+            app.apply_settings_field();
+            assert_eq!(
+                app.sub_state,
+                SubState::SettingsEdit,
+                "the rejected {rejected:?} value keeps the field editable"
+            );
+            let error = app
+                .settings_error
+                .clone()
+                .expect("the failure is shown inline");
+            if !rejected.is_empty() {
+                assert!(
+                    error.contains(rejected),
+                    "the error names {rejected:?}: {error}"
+                );
+            }
+            assert_eq!(
+                app.settings.zones.max_bpm, max_before,
+                "the rejected {rejected:?} value keeps the previous maximum"
+            );
+        }
+
+        app.settings_input = Input::new("185".to_string());
+        app.apply_settings_field();
+        assert_eq!(
+            app.sub_state,
+            SubState::SettingsView,
+            "a valid value commits"
+        );
+        assert_eq!(app.settings.zones.max_bpm, 185);
+        let draft = app.settings_draft.as_ref().expect("the screen stays open");
+        assert_eq!(
+            draft.zones_max_bpm, 185,
+            "the draft follows the applied value"
+        );
+    }
+
+    /// 6.4: activating the `tui.view_mode` row switches the view from the next frame and
+    /// persists through the usual save rules, so a restart starts on the applied view.
+    #[test]
+    fn the_view_mode_row_switches_the_view_and_persists() {
+        let path = temp_config_path("settings-view-mode");
+        let args = TopLevelCmd {
+            config_override: Some(path.clone()),
+            config_required: false,
+            no_save: false,
+            skip_prompts: true,
+            subcommands: None,
+        };
+        let mut app = App::build(&args, Some(CancellationToken::new()));
+        assert_eq!(app.error_message, None);
+
+        app.open_settings();
+        app.settings_state.select(Some(SETTINGS_ROW_VIEW_MODE));
+        app.activate_settings_row();
+
+        assert_eq!(
+            app.settings.tui.view_mode,
+            ViewMode::Zones,
+            "the row committed"
+        );
+        assert_eq!(
+            app.effective_view(),
+            ViewMode::Zones,
+            "the dashboard switches from the next frame"
+        );
+        let draft = app.settings_draft.as_ref().expect("the screen stays open");
+        assert_eq!(
+            draft.view_mode,
+            ViewMode::Zones,
+            "the draft mirrors the row"
+        );
+
+        let reloaded = Settings::load(path.clone(), true).expect("the applied value was saved");
+        assert_eq!(
+            reloaded.tui.view_mode,
+            ViewMode::Zones,
+            "a restart starts on the applied view"
+        );
+
+        app.settings_state.select(Some(SETTINGS_ROW_VIEW_MODE));
+        app.activate_settings_row();
+        assert_eq!(
+            app.settings.tui.view_mode,
+            ViewMode::BpmRr,
+            "the row flips back"
+        );
+
+        app.stop_http();
+        let _ = std::fs::remove_file(&path);
     }
 
     /// 2.2: the publisher reports the canonical URL and the title takes it as-is.
@@ -1663,7 +1929,7 @@ mod tests {
     fn committed_chart_toggles_take_effect_without_respawning() {
         let mut app = build_test_app("settings-chart-toggle");
         app.open_settings();
-        app.settings_state.select(Some(4));
+        app.settings_state.select(Some(3));
         app.activate_settings_row();
         assert!(
             !app.settings.tui.chart_rr_enabled,
@@ -1757,6 +2023,79 @@ mod tests {
             app.recent_avg_bpm(),
             70.0,
             "the whole session fits in two minutes, so both averages agree"
+        );
+    }
+
+    /// The painted zone follows every delivered reading (a 0 reading is Z1), and
+    /// disabled zones leave no zone at all.
+    #[test]
+    fn current_zone_follows_readings_and_the_zones_switch() {
+        let mut app = build_test_app("current-zone");
+        app.settings.zones.max_bpm = 180; // boundaries 108/126/144/162
+
+        let status = HeartRateStatus {
+            heart_rate_bpm: 130,
+            ..HeartRateStatus::default()
+        };
+        app.app_handlers(AppRx::AppUpdate(AppUpdate::HeartRateStatus(status)));
+        assert_eq!(
+            app.current_zone,
+            Some(Zone::Z3),
+            "130 BPM at a 180 maximum sits in Z3"
+        );
+
+        let zero = HeartRateStatus {
+            heart_rate_bpm: 0,
+            ..HeartRateStatus::default()
+        };
+        app.app_handlers(AppRx::AppUpdate(AppUpdate::HeartRateStatus(zero)));
+        assert_eq!(
+            app.current_zone,
+            Some(Zone::Z1),
+            "a 0 BPM reading still reads Z1"
+        );
+
+        app.settings.zones.enabled = false;
+        app.recompute_zone();
+        assert_eq!(app.current_zone, None, "disabled zones paint no zone");
+    }
+
+    /// `v` switches views and persists the choice to `tui.view_mode`; disabled zones
+    /// pin the view to BPM+RR and make `v` inert.
+    #[test]
+    fn view_toggle_persists_the_choice() {
+        let mut app = build_test_app("view-toggle");
+        assert_eq!(
+            app.effective_view(),
+            ViewMode::BpmRr,
+            "the default start view"
+        );
+
+        app.settings.tui.view_mode = ViewMode::Zones;
+        assert_eq!(
+            app.effective_view(),
+            ViewMode::Zones,
+            "the setting alone starts the zone view"
+        );
+
+        app.toggle_zone_view();
+        assert_eq!(app.effective_view(), ViewMode::BpmRr, "`v` switches back");
+        assert_eq!(
+            app.settings.tui.view_mode,
+            ViewMode::BpmRr,
+            "`v` persists the choice"
+        );
+
+        app.toggle_zone_view();
+        assert_eq!(
+            app.effective_view(),
+            ViewMode::Zones,
+            "`v` switches to the zones view"
+        );
+        assert_eq!(
+            app.settings.tui.view_mode,
+            ViewMode::Zones,
+            "`v` persists the choice"
         );
     }
 }
