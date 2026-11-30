@@ -164,8 +164,7 @@ mod tests {
         let view_before_popup = app.settings.tui.view_mode;
         handle_key_events(&mut app, key(KeyCode::Char('v')));
         assert_eq!(
-            app.settings.tui.view_mode,
-            view_before_popup,
+            app.settings.tui.view_mode, view_before_popup,
             "`v` is inert over a popup"
         );
         app.error_message = None;

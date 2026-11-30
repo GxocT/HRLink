@@ -29,17 +29,32 @@ pub fn render_zone_table(f: &mut Frame, area: Rect, app: &App) {
 }
 
 fn dashboard_table(app: &App) -> Table<'static> {
-    status_table(app, true, Some(theme::FG_CHART_BPM), Some(theme::FG_CHART_RR))
+    status_table(
+        app,
+        true,
+        Some(theme::FG_CHART_BPM),
+        Some(theme::FG_CHART_RR),
+    )
 }
 
 fn zone_table(app: &App) -> Table<'static> {
     let zone = app.current_zone.unwrap_or(Zone::Z1);
-    status_table(app, false, Some(palette(app.settings.zones.theme.index())[zone.index()]), None)
+    status_table(
+        app,
+        false,
+        Some(palette(app.settings.zones.theme.index())[zone.index()]),
+        None,
+    )
 }
 
 /// `bpm_color` paints the Heart Rate cell; `rr_color` paints the RR cell.
 /// `None` keeps the table's plain foreground.
-fn status_table(app: &App, show_rr: bool, bpm_color: Option<Color>, rr_color: Option<Color>) -> Table<'static> {
+fn status_table(
+    app: &App,
+    show_rr: bool,
+    bpm_color: Option<Color>,
+    rr_color: Option<Color>,
+) -> Table<'static> {
     let mut rows: Vec<Row> = Vec::new();
 
     let mut headers = vec![line!["Heart Rate"]];

@@ -288,7 +288,12 @@ mod tests {
     #[test]
     fn the_chart_shows_bpm_ticks_and_the_zone_legend() {
         let dataset = [(0.0, 100.0), (1.0, 105.0), (2.0, 130.0)];
-        let chart = ZoneChart::new(&dataset, (100.0, 115.0, 130.0), boundaries_180(), ZoneTheme::Dim);
+        let chart = ZoneChart::new(
+            &dataset,
+            (100.0, 115.0, 130.0),
+            boundaries_180(),
+            ZoneTheme::Dim,
+        );
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
         chart.render(buf.area, &mut buf);
         let (legend, legend_area) = zone_legend(buf.area, boundaries_180(), 180);

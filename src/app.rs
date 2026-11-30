@@ -775,12 +775,11 @@ impl App {
     /// The dashboard's `v` toggle: switches between the BPM+RR and zone views and
     /// persists the choice to the config file. Inert while zones are disabled.
     pub fn toggle_zone_view(&mut self) {
-        self.settings.tui.view_mode =
-            if self.effective_view() == ViewMode::Zones {
-                ViewMode::BpmRr
-            } else {
-                ViewMode::Zones
-            };
+        self.settings.tui.view_mode = if self.effective_view() == ViewMode::Zones {
+            ViewMode::BpmRr
+        } else {
+            ViewMode::Zones
+        };
         let _ = self.save_settings();
     }
 
@@ -1412,7 +1411,10 @@ mod tests {
         };
         let app = App::build(&args, Some(CancellationToken::new()));
 
-        assert!(app.error_message.is_none(), "the reset is quiet: no error popup");
+        assert!(
+            app.error_message.is_none(),
+            "the reset is quiet: no error popup"
+        );
         assert_eq!(app.settings, Settings::defaults());
 
         let on_disk = Settings::load(path, true).expect("the rewritten file must be valid");
