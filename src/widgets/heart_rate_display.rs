@@ -35,19 +35,18 @@ pub fn heart_rate_display(app: &App, frame: &mut Frame, area: Rect) {
     let [shared_chart] = horizontal_shared.areas(bottom);
 
     render_table(frame, status_area, app);
-    let bpm_chart = app.settings.tui.chart_bpm_enabled;
+    // The BPM chart is always visible — there is no runtime toggle to hide it. Only the
+    // RR chart can be switched off, which collapses the layout to a single BPM chart.
     let rr_chart = app.settings.tui.chart_rr_enabled;
     let combined = app.settings.tui.charts_combine;
 
-    if combined && bpm_chart && rr_chart {
+    if combined && rr_chart {
         render_combined_chart(frame, shared_chart, app, ChartType::Combined);
-    } else if bpm_chart && rr_chart {
+    } else if rr_chart {
         render_combined_chart(frame, bpm_history, app, ChartType::Bpm);
         render_combined_chart(frame, rr_history, app, ChartType::Rr);
-    } else if bpm_chart {
+    } else {
         render_combined_chart(frame, shared_chart, app, ChartType::Bpm);
-    } else if rr_chart {
-        render_combined_chart(frame, shared_chart, app, ChartType::Rr);
     }
 }
 
@@ -150,9 +149,8 @@ pub(crate) mod tests {
             .join("\n")
     }
 
-    /// The dashboard layout re-derives from the chart switches every frame: the combined
-    /// chart collapses to one series when a quick toggle hides it, and hiding both leaves
-    /// just the status table.
+    /// The dashboard layout re-derives from the RR switch every frame: the BPM chart is
+    /// always visible, and hiding RR collapses the layout to a single BPM chart.
     #[test]
     fn quick_toggles_change_which_charts_are_drawn() {
         let mut app = dashboard_app("layout-toggles");
@@ -166,7 +164,6 @@ pub(crate) mod tests {
         app.chart_low_rr = 0.5;
         app.chart_high_rr = 1.5;
         app.chart_mid_rr = 1.0;
-        app.settings.tui.chart_bpm_enabled = true;
         app.settings.tui.chart_rr_enabled = true;
         app.settings.tui.charts_combine = true;
 
@@ -178,19 +175,6 @@ pub(crate) mod tests {
              the axis, no brackets: {content:?}"
         );
 
-        app.toggle_bpm_chart();
-        let content = dashboard_content(&app);
-        assert!(content.contains("Histogram"), "the RR chart remains");
-        assert!(
-            content.contains(" 0.5 "),
-            "RR-only ticks keep a blank off the left border: {content:?}"
-        );
-        assert!(
-            !content.contains("100"),
-            "hiding BPM removes its tick values: {content:?}"
-        );
-
-        app.toggle_bpm_chart();
         app.toggle_rr_chart();
         let content = dashboard_content(&app);
         assert!(content.contains("Histogram"), "the BPM chart remains");
@@ -203,19 +187,7 @@ pub(crate) mod tests {
             "hiding RR removes the series and its tick values: {content:?}"
         );
 
-        app.toggle_bpm_chart();
-        let content = dashboard_content(&app);
-        assert!(
-            !content.contains("Histogram"),
-            "both hidden: no chart area is drawn: {content:?}"
-        );
-        assert!(
-            content.contains("Most Recent Data"),
-            "the status table stays on screen"
-        );
-
-        // Split mode: two charts side by side, each reacting to its own key.
-        app.settings.tui.chart_bpm_enabled = true;
+        // Split mode: two charts side by side; hiding RR leaves a single BPM chart.
         app.settings.tui.chart_rr_enabled = true;
         app.settings.tui.charts_combine = false;
         let content = dashboard_content(&app);
@@ -231,6 +203,10 @@ pub(crate) mod tests {
             content.matches("Histogram").count(),
             1,
             "hiding RR leaves a single split chart: {content:?}"
+        );
+        assert!(
+            content.contains("Most Recent Data"),
+            "the status table stays on screen"
         );
 
         app.stop_http();

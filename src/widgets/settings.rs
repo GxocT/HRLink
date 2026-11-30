@@ -26,11 +26,6 @@ pub fn settings_rows(draft: &SettingsDraft) -> Vec<(&'static str, String, bool)>
             toggle(draft.session_stats_use_12hr),
             true,
         ),
-        (
-            "tui.chart_bpm_enabled",
-            toggle(draft.chart_bpm_enabled),
-            true,
-        ),
         ("tui.chart_rr_enabled", toggle(draft.chart_rr_enabled), true),
         ("tui.charts_combine", toggle(draft.charts_combine), true),
         (
@@ -260,7 +255,6 @@ mod tests {
                 "http.enabled",
                 "http.url",
                 "tui.session_stats_use_12hr",
-                "tui.chart_bpm_enabled",
                 "tui.chart_rr_enabled",
                 "tui.charts_combine",
                 "tui.chart_rr_clamp_high",
@@ -279,13 +273,14 @@ mod tests {
             );
         }
         assert!(!keys.contains(&"zones.theme"));
+        assert!(!keys.contains(&"tui.chart_bpm_enabled"));
         assert_eq!(rows[0].1, "on");
-        assert_eq!(rows[4].1, "off");
+        assert_eq!(rows[3].1, "off");
         assert_eq!(rows[1].1, draft.http_url);
-        assert_eq!(rows[8].1, "2");
-        assert_eq!(rows[9].1, "on");
-        assert_eq!(rows[10].1, "180");
-        assert_eq!(rows[11].1, "bpm_rr");
+        assert_eq!(rows[7].1, "2");
+        assert_eq!(rows[8].1, "on");
+        assert_eq!(rows[9].1, "180");
+        assert_eq!(rows[10].1, "bpm_rr");
     }
 
     /// 6.3: the preview names the four boundaries of the shown maximum and all five

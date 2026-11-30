@@ -143,13 +143,14 @@ pub struct SettingsDraft {
 /// Editable row indices within the settings list.
 pub const SETTINGS_ROW_HTTP_ENABLED: usize = 0;
 pub const SETTINGS_ROW_HTTP_URL: usize = 1;
-/// Rows 2..=7 are the `[tui]` toggles; row 8 is `tui.chart_rr_max`, rows 9..=11 the zone
-/// switch, the maximum heart rate field, and the start-view row.
-pub const SETTINGS_ROW_CHART_RR_MAX: usize = 8;
-pub const SETTINGS_ROW_ZONES_ENABLED: usize = 9;
-pub const SETTINGS_ROW_ZONES_MAX_BPM: usize = 10;
-pub const SETTINGS_ROW_VIEW_MODE: usize = 11;
-pub const SETTINGS_ROWS: usize = 12;
+/// Rows 2..=6 are the `[tui]` toggles; row 7 is `tui.chart_rr_max`, rows 8..=10 the zone
+/// switch, the maximum heart rate field, and the start-view row. `tui.chart_bpm_enabled`
+/// is no longer a row: the BPM chart is always visible.
+pub const SETTINGS_ROW_CHART_RR_MAX: usize = 7;
+pub const SETTINGS_ROW_ZONES_ENABLED: usize = 8;
+pub const SETTINGS_ROW_ZONES_MAX_BPM: usize = 9;
+pub const SETTINGS_ROW_VIEW_MODE: usize = 10;
+pub const SETTINGS_ROWS: usize = 11;
 
 // How far back the dashboard's "(2m)" recent-average window reaches, in seconds.
 // Deliberately a time window, not CHART_BPM_MAX_ELEMENTS samples: the BLE notification
@@ -731,14 +732,10 @@ impl App {
             && self.sub_state == SubState::None
     }
 
-    /// The dashboard's `b` quick toggle: show/hide the BPM chart for this run only.
+    /// The dashboard's `r` quick toggle: show/hide the RR chart for this run only.
     /// Deliberately in-memory: it never writes the config file, the settings screen
-    /// stays the only place that persists the `[tui]` chart options.
-    pub const fn toggle_bpm_chart(&mut self) {
-        self.settings.tui.chart_bpm_enabled = !self.settings.tui.chart_bpm_enabled;
-    }
-
-    /// The dashboard's `r` quick toggle, the counterpart of [`Self::toggle_bpm_chart`].
+    /// stays the only place that persists the `[tui]` chart options. The BPM chart has
+    /// no counterpart toggle — it is always visible.
     pub const fn toggle_rr_chart(&mut self) {
         self.settings.tui.chart_rr_enabled = !self.settings.tui.chart_rr_enabled;
     }
@@ -848,7 +845,7 @@ impl App {
                 }
                 self.commit_settings_draft();
             }
-            SETTINGS_ROW_HTTP_ENABLED | SETTINGS_ROW_ZONES_ENABLED | 2..=7 => {
+            SETTINGS_ROW_HTTP_ENABLED | SETTINGS_ROW_ZONES_ENABLED | 2..=6 => {
                 if let Some(draft) = self.settings_draft.as_mut() {
                     match row {
                         SETTINGS_ROW_HTTP_ENABLED => draft.http_enabled = !draft.http_enabled,
@@ -856,11 +853,10 @@ impl App {
                             draft.zones_enabled = !draft.zones_enabled;
                         }
                         2 => draft.session_stats_use_12hr = !draft.session_stats_use_12hr,
-                        3 => draft.chart_bpm_enabled = !draft.chart_bpm_enabled,
-                        4 => draft.chart_rr_enabled = !draft.chart_rr_enabled,
-                        5 => draft.charts_combine = !draft.charts_combine,
-                        6 => draft.chart_rr_clamp_high = !draft.chart_rr_clamp_high,
-                        7 => draft.chart_rr_clamp_low = !draft.chart_rr_clamp_low,
+                        3 => draft.chart_rr_enabled = !draft.chart_rr_enabled,
+                        4 => draft.charts_combine = !draft.charts_combine,
+                        5 => draft.chart_rr_clamp_high = !draft.chart_rr_clamp_high,
+                        6 => draft.chart_rr_clamp_low = !draft.chart_rr_clamp_low,
                         _ => {}
                     }
                 }
@@ -1547,11 +1543,11 @@ mod tests {
 
         let draft = app.settings_draft.as_ref().expect("the screen stays open");
         assert!(
-            !app.settings.tui.chart_bpm_enabled,
+            !app.settings.tui.chart_rr_enabled,
             "activating the row flips the committed toggle (the default is on)"
         );
         assert!(
-            !draft.chart_bpm_enabled,
+            !draft.chart_rr_enabled,
             "the draft mirrors the committed toggle"
         );
         assert_eq!(app.sub_state, SubState::SettingsView);
@@ -1579,14 +1575,6 @@ mod tests {
         assert_eq!(app.error_message, None);
         std::fs::write(&path, "# untouched\n").expect("seed the config file");
 
-        let bpm_before = app.settings.tui.chart_bpm_enabled;
-        app.toggle_bpm_chart();
-        assert_ne!(app.settings.tui.chart_bpm_enabled, bpm_before, "bpm flips");
-        app.toggle_bpm_chart();
-        assert_eq!(
-            app.settings.tui.chart_bpm_enabled, bpm_before,
-            "bpm flips back"
-        );
         let rr_before = app.settings.tui.chart_rr_enabled;
         app.toggle_rr_chart();
         assert_ne!(app.settings.tui.chart_rr_enabled, rr_before, "rr flips");
@@ -1668,7 +1656,7 @@ mod tests {
     fn settings_apply_validates_the_number_field() {
         let mut app = build_test_app("settings-apply-number");
         app.open_settings();
-        app.settings_state.select(Some(8));
+        app.settings_state.select(Some(7));
         app.activate_settings_row();
 
         app.settings_input = Input::new("nope".to_string());
@@ -1894,7 +1882,7 @@ mod tests {
     fn committed_chart_toggles_take_effect_without_respawning() {
         let mut app = build_test_app("settings-chart-toggle");
         app.open_settings();
-        app.settings_state.select(Some(4));
+        app.settings_state.select(Some(3));
         app.activate_settings_row();
         assert!(
             !app.settings.tui.chart_rr_enabled,
