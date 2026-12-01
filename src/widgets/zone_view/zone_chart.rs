@@ -21,10 +21,7 @@ use ratatui_macros::span;
 use crate::app::App;
 use crate::widgets::heart_rate_display::CHART_BPM_MAX_ELEMENTS;
 use crate::widgets::theme;
-use crate::{
-    settings::ZoneTheme,
-    zones::{Boundaries, Zone, dim_palette, palette},
-};
+use crate::zones::{Boundaries, Zone, dim_palette};
 
 /// The maximal stretches of adjacent samples whose segments all paint the same zone, in
 /// draw order, each with the zone it paints. Consecutive runs share their boundary
@@ -81,7 +78,6 @@ pub struct ZoneChart<'a> {
     y_mid: f64,
     y_high: f64,
     boundaries: Boundaries,
-    theme: ZoneTheme,
 }
 
 impl<'a> ZoneChart<'a> {
@@ -91,7 +87,6 @@ impl<'a> ZoneChart<'a> {
         dataset: &'a [(f64, f64)],
         y_ticks: (f64, f64, f64),
         boundaries: Boundaries,
-        theme: ZoneTheme,
     ) -> Self {
         Self {
             dataset,
@@ -99,14 +94,13 @@ impl<'a> ZoneChart<'a> {
             y_mid: y_ticks.1,
             y_high: y_ticks.2,
             boundaries,
-            theme,
         }
     }
 }
 
 impl Widget for ZoneChart<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let palette = palette(self.theme.index());
+        let palette = dim_palette();
         let runs = zone_runs(self.dataset, self.boundaries);
         let datasets: Vec<Dataset> = runs
             .iter()
@@ -202,12 +196,10 @@ pub fn zone_legend(
 /// and the Z1..Z5 popup naming each zone's BPM range.
 pub fn render_zone_chart(f: &mut Frame, area: Rect, app: &App) {
     let boundaries = Boundaries::from_max_bpm(app.settings.zones.max_bpm);
-    let theme = app.settings.zones.theme;
     let chart = ZoneChart::new(
         &app.bpm_dataset,
         (app.chart_low_bpm, app.chart_mid_bpm, app.chart_high_bpm),
         boundaries,
-        theme,
     );
     f.render_widget(chart, area);
     let (legend, legend_area) = zone_legend(area, boundaries, app.settings.zones.max_bpm);
@@ -288,12 +280,7 @@ mod tests {
     #[test]
     fn the_chart_shows_bpm_ticks_and_the_zone_legend() {
         let dataset = [(0.0, 100.0), (1.0, 105.0), (2.0, 130.0)];
-        let chart = ZoneChart::new(
-            &dataset,
-            (100.0, 115.0, 130.0),
-            boundaries_180(),
-            ZoneTheme::Dim,
-        );
+        let chart = ZoneChart::new(&dataset, (100.0, 115.0, 130.0), boundaries_180());
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
         chart.render(buf.area, &mut buf);
         let (legend, legend_area) = zone_legend(buf.area, boundaries_180(), 180);
@@ -388,6 +375,34 @@ mod tests {
         );
     }
 
+    /// The series (the per-zone line) is always painted in the brightest (`dim`) palette:
+    /// the `theme` field no longer exists, so no selected theme can recolor it. Every dot
+    /// marker (the series) must carry a dim color, never a darker/ghost theme color.
+    #[test]
+    fn the_series_is_always_painted_in_the_brightest_palette() {
+        // At an 180 maximum (boundaries 108/126/144/162) the points sit in Z1 and Z3.
+        let dataset = [(0.0, 100.0), (1.0, 130.0)];
+        let chart = ZoneChart::new(&dataset, (90.0, 115.0, 140.0), boundaries_180());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
+        chart.render(buf.area, &mut buf);
+
+        let dim = dim_palette();
+        let mut dots = 0;
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                if buf[(x, y)].symbol() == "•" {
+                    dots += 1;
+                    assert!(
+                        dim.iter().any(|c| *c == buf[(x, y)].fg),
+                        "a series dot is painted in a non-dim (non-brightest) color: {:?}",
+                        buf[(x, y)].fg
+                    );
+                }
+            }
+        }
+        assert!(dots > 0, "the dataset produces a visible series of dots");
+    }
+
     /// The legend ranges follow the zone boundaries: every zone starts at its boundary
     /// rounded up and ends one BPM before the next one starts, Z1 starts at 0 and Z5
     /// ends at the configured maximum. A fractional boundary belongs to the harder zone.
@@ -411,7 +426,7 @@ mod tests {
     /// and labels but paints no series.
     #[test]
     fn no_readings_means_an_empty_chart() {
-        let chart = ZoneChart::new(&[], (0.0, 0.0, 0.0), boundaries_180(), ZoneTheme::Dim);
+        let chart = ZoneChart::new(&[], (0.0, 0.0, 0.0), boundaries_180());
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
         chart.render(buf.area, &mut buf);
         let content = buffer_content(&buf);

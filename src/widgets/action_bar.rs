@@ -69,11 +69,15 @@ pub fn dashboard_action_bar(
             "[r → show RR]".to_string()
         });
     }
-    if zones_enabled {
-        hints.push("[z → bg off]".to_string());
-        hints.push("[t → theme]".to_string());
-    } else {
-        hints.push("[z → bg on]".to_string());
+    // The zone background (`z`) and palette (`t`) toggles belong to the BPM+RR view; the zone
+    // screen is a pure readout, so neither is hinted there (mirroring the `r` hint gate above).
+    if !matches!(zones_view, Some(ViewMode::Zones)) {
+        if zones_enabled {
+            hints.push("[z → bg off]".to_string());
+            hints.push("[t → theme]".to_string());
+        } else {
+            hints.push("[z → bg on]".to_string());
+        }
     }
     if let Some(view) = zones_view {
         hints.push(if view == ViewMode::Zones {
@@ -210,6 +214,28 @@ mod tests {
         assert!(
             !zones_off.contains("[v →"),
             "no view hint while zones are disabled: {zones_off:?}"
+        );
+    }
+
+    /// The `t` theme hint is shown on the BPM+RR view but hidden on the zone screen: the zone
+    /// screen is fully theme-independent, so it offers no theme toggle to hint.
+    #[test]
+    fn the_theme_hint_is_hidden_on_the_zone_view() {
+        let bpm_view = render_line(dashboard_action_bar(true, Some(ViewMode::BpmRr), true), 120);
+        assert!(
+            bpm_view.contains("[t → theme]"),
+            "the BPM+RR view hints the theme toggle: {bpm_view:?}"
+        );
+
+        let zone_view = render_line(dashboard_action_bar(true, Some(ViewMode::Zones), true), 120);
+        assert!(
+            !zone_view.contains("[t → theme]"),
+            "the zone view has no theme toggle to hint: {zone_view:?}"
+        );
+        // The zone background toggle is also hidden on the zone screen: it is a pure readout.
+        assert!(
+            !zone_view.contains("[z →"),
+            "the zone view has no band toggle to hint: {zone_view:?}"
         );
     }
 }

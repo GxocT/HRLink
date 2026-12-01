@@ -85,10 +85,18 @@ pub fn handle_key_events(app: &mut App, key_event: KeyEvent) {
         KeyCode::Char('r') if app.is_on_dashboard() && app.effective_view() == ViewMode::BpmRr => {
             app.toggle_rr_chart();
         }
-        KeyCode::Char('z') if app.is_on_dashboard() => {
+        // `z` toggles the zone background bands on the BPM+RR view only: the zone screen is a
+        // pure readout (no bands to toggle), mirroring the `r`/`t` gates.
+        KeyCode::Char('z') if app.is_on_dashboard() && app.effective_view() == ViewMode::BpmRr => {
             app.toggle_zone_bg();
         }
-        KeyCode::Char('t') if app.is_on_dashboard() && app.settings.zones.enabled => {
+        // `t` cycles the zone palette on the BPM+RR view only: on the zone screen, which is
+        // fully theme-independent, it is inert, matching the hint line. Mirrors the `r` gate.
+        KeyCode::Char('t')
+            if app.is_on_dashboard()
+                && app.effective_view() == ViewMode::BpmRr
+                && app.settings.zones.enabled =>
+        {
             app.cycle_zone_theme();
         }
         KeyCode::Char('v') if app.is_on_dashboard() => {
@@ -366,6 +374,61 @@ mod tests {
         assert_ne!(
             app.settings.tui.chart_rr_enabled, rr_before,
             "`r` works again on the BPM+RR view"
+        );
+    }
+
+    /// Zones: the theme toggle belongs to the BPM+RR view, so on the zone screen `t` is
+    /// inert - the hint line does not name it there - and it starts working again once `v`
+    /// switches back.
+    #[test]
+    fn t_is_inert_on_the_zone_view_but_cycles_on_the_dashboard() {
+        let mut app = idle_app("t-zones");
+        app.view = AppView::HeartRateView;
+        app.settings.zones.enabled = true;
+        app.toggle_zone_view();
+        assert_eq!(app.effective_view(), ViewMode::Zones);
+
+        let theme_before = app.settings.zones.theme;
+
+        handle_key_events(&mut app, key(KeyCode::Char('t')));
+        assert_eq!(
+            app.settings.zones.theme, theme_before,
+            "`t` is inert on the zone screen"
+        );
+
+        handle_key_events(&mut app, key(KeyCode::Char('v')));
+        assert_eq!(app.effective_view(), ViewMode::BpmRr);
+        handle_key_events(&mut app, key(KeyCode::Char('t')));
+        assert_ne!(
+            app.settings.zones.theme, theme_before,
+            "`t` works again on the BPM+RR view"
+        );
+    }
+
+    /// Zones: the band toggle belongs to the BPM+RR view, so on the zone screen `z` is inert -
+    /// the zone screen is a pure readout - and it starts working again once `v` switches back.
+    #[test]
+    fn z_is_inert_on_the_zone_view_but_toggles_on_the_dashboard() {
+        let mut app = idle_app("z-zones");
+        app.view = AppView::HeartRateView;
+        app.settings.zones.enabled = true;
+        app.toggle_zone_view();
+        assert_eq!(app.effective_view(), ViewMode::Zones);
+
+        let enabled_before = app.settings.zones.enabled;
+
+        handle_key_events(&mut app, key(KeyCode::Char('z')));
+        assert_eq!(
+            app.settings.zones.enabled, enabled_before,
+            "`z` is inert on the zone screen"
+        );
+
+        handle_key_events(&mut app, key(KeyCode::Char('v')));
+        assert_eq!(app.effective_view(), ViewMode::BpmRr);
+        handle_key_events(&mut app, key(KeyCode::Char('z')));
+        assert_ne!(
+            app.settings.zones.enabled, enabled_before,
+            "`z` works again on the BPM+RR view"
         );
     }
 
