@@ -207,6 +207,11 @@ pub struct App {
     // Per-actor cancellation so the HTTP publisher can be stopped and re-spawned at
     // runtime when the published address changes.
     http_cancel: Option<CancellationToken>,
+    // Completion signal for the Windows console-control handler (`console_ctrl`): sent by
+    // `join_threads` once the BLE thread has been joined, i.e. the link is down. The receiver
+    // is handed to the handler in `run_tui`.
+    pub shutdown_done_tx: Option<std::sync::mpsc::Sender<()>>,
+    pub shutdown_done_rx: Option<std::sync::mpsc::Receiver<()>>,
     // Raw histories
     pub heart_rate_history: VecDeque<f64>,
     pub rr_history: VecDeque<f64>,
@@ -263,6 +268,7 @@ impl App {
 
         let cancel_app = parent_token.unwrap_or_default();
         let cancel_actors = cancel_app.child_token();
+        let (shutdown_done_tx, shutdown_done_rx) = std::sync::mpsc::channel::<()>();
 
         let allow_modifying_config = !arg_config.no_save;
         let settings = match Settings::load(config_path.clone(), arg_config.config_required) {
@@ -323,6 +329,8 @@ impl App {
             dummy_thread_handle: None,
             http_thread_handle: None,
             http_cancel: None,
+            shutdown_done_tx: Some(shutdown_done_tx),
+            shutdown_done_rx: Some(shutdown_done_rx),
             session_high_bpm: (0.0, Local::now()),
             session_low_bpm: (0.0, Local::now()),
             session_bpm_sum: 0.0,
@@ -629,6 +637,12 @@ impl App {
             if let Err(err) = timeout(duration, handle).await {
                 error!("Failed to join BLE thread: {:?}", err);
             }
+        }
+
+        // The BLE link is down (or its join timed out): tell the console-control handler
+        // it can let the process go.
+        if let Some(tx) = self.shutdown_done_tx.take() {
+            let _ = tx.send(());
         }
 
         if let Some(handle) = self.hr_thread_handle.take() {
