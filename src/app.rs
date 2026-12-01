@@ -2118,9 +2118,16 @@ mod tests {
             subcommands: None,
         };
         let mut app = App::build(&args, Some(CancellationToken::new()));
-        assert_eq!(app.error_message, None, "the test config should load cleanly");
+        assert_eq!(
+            app.error_message, None,
+            "the test config should load cleanly"
+        );
 
-        assert_eq!(app.settings.zones.theme, ZoneTheme::Dim, "the default theme");
+        assert_eq!(
+            app.settings.zones.theme,
+            ZoneTheme::Dim,
+            "the default theme"
+        );
         app.cycle_zone_theme();
         assert_eq!(
             app.settings.zones.theme,
@@ -2147,7 +2154,11 @@ mod tests {
         seeded.save(&path).expect("seed the config file");
 
         let mut app = build_test_app("theme-nosave"); // no_save: true
-        assert_eq!(app.settings.zones.theme, ZoneTheme::Ghost, "the seeded theme");
+        assert_eq!(
+            app.settings.zones.theme,
+            ZoneTheme::Ghost,
+            "the seeded theme"
+        );
 
         app.cycle_zone_theme();
         assert_eq!(

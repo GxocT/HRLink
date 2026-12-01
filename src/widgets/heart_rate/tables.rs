@@ -11,7 +11,7 @@ use crate::{
     app::App,
     heart_rate::BatteryLevel,
     widgets::theme,
-    zones::{Zone, palette},
+    zones::{Zone, dim_palette},
 };
 
 use ratatui_macros::line;
@@ -39,12 +39,7 @@ fn dashboard_table(app: &App) -> Table<'static> {
 
 fn zone_table(app: &App) -> Table<'static> {
     let zone = app.current_zone.unwrap_or(Zone::Z1);
-    status_table(
-        app,
-        false,
-        Some(palette(app.settings.zones.theme.index())[zone.index()]),
-        None,
-    )
+    status_table(app, false, Some(dim_palette()[zone.index()]), None)
 }
 
 /// `bpm_color` paints the Heart Rate cell; `rr_color` paints the RR cell.
@@ -167,6 +162,7 @@ fn status_table(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::ZoneTheme;
     use crate::zones::dim_palette;
     use crate::{
         app::{AppRx, AppUpdate},
@@ -254,6 +250,23 @@ mod tests {
         assert!(
             buffer_content(&dashboard_buf).contains("RR (sec)"),
             "the BPM+RR table keeps its RR column"
+        );
+    }
+
+    /// The zone screen's BPM cell is painted from the brightest (dim) palette even when the
+    /// selected theme is not dim - the zone screen is fully theme-independent.
+    #[test]
+    fn the_zone_table_bpm_ignores_the_selected_theme() {
+        let mut app = dashboard_app("zone-bpm-theme-independent");
+        app.settings.zones.max_bpm = 180; // boundaries 108/126/144/162
+        app.settings.zones.theme = ZoneTheme::Darkest;
+        send_bpm(&mut app, 130);
+
+        let zone_buf = render_table_widget(zone_table(&app));
+        assert_eq!(
+            bpm_cell(&zone_buf).fg,
+            dim_palette()[Zone::Z3.index()],
+            "the zone screen's BPM cell stays in the dim palette regardless of the theme"
         );
     }
 
