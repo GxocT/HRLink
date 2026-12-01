@@ -39,11 +39,20 @@ struct BleMonitorActor {
 // TODO Consider letting this thread be restarted
 
 impl BleMonitorActor {
+    /// Number the connect attempts in the log. Debug builds print it; release keeps the
+    /// counter moving but prints nothing.
+    fn count_connect_attempt(attempt: &mut u32) {
+        *attempt += 1;
+        #[cfg(debug_assertions)]
+        info!("BLE connect diagnostics: attempt {attempt}");
+    }
+    #[allow(clippy::too_many_lines)]
     async fn connect(
         &mut self,
         broadcast_tx: &BSender<AppUpdate>,
         restart_tx: Sender<()>,
     ) -> Result<(), AppError> {
+        let mut attempt: u32 = 0;
         'connection: loop {
             let device = self
                 .peripheral
@@ -53,6 +62,7 @@ impl BleMonitorActor {
             if self.cancel_token.is_cancelled() {
                 break 'connection;
             }
+            Self::count_connect_attempt(&mut attempt);
             info!(
                 "Connecting to Heart Rate Monitor! Name: {:?} | Address: {:?}",
                 self.peripheral.name, self.peripheral.address

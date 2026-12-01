@@ -169,6 +169,13 @@ pub struct App {
     pub broadcast_tx: BSender<AppUpdate>,
     pub error_message: Option<ErrorPopup>,
     pub ble_scan_paused: Arc<AtomicBool>,
+    /// The id of the device this process connected to (set in the `ConnectedEvent`
+    /// handler for the selected device), or `None` if it never did. Debug-only
+    /// diagnostic: it is what lets the disconnect log tell a stale event (the OS
+    /// delivering a previous session's teardown) from a real one. Never reset while
+    /// the process lives, so a follow-up teardown after a real disconnect still
+    /// reads as real.
+    pub connected_device_id_in_session: Option<String>,
     pub view: AppView,
     pub sub_state: SubState,
     pub table_state: TableState,
@@ -287,6 +294,7 @@ impl App {
             broadcast_rx,
             broadcast_tx,
             ble_scan_paused: Arc::new(AtomicBool::default()),
+            connected_device_id_in_session: None,
             view: AppView::BleDeviceSelection,
             sub_state: SubState::None,
             table_state,
@@ -706,6 +714,37 @@ impl App {
         self.table_state
             .selected()
             .and_then(|selected_index| self.discovered_devices.get(selected_index))
+    }
+
+    /// Record what this process connected to (the selected device, regardless of the
+    /// view), so the disconnect diagnostics can later tell a stale event from a real one.
+    fn record_session_connection(&mut self, id: &str) {
+        if self
+            .get_selected_device()
+            .is_some_and(|device| device.id == id)
+        {
+            self.connected_device_id_in_session = Some(id.to_string());
+        }
+    }
+
+    /// Debug-only diagnostics for a disconnect event: stale (this process never connected
+    /// to that device, e.g. the OS delivering a previous session's teardown) or real (it
+    /// did). Release builds compile this out entirely.
+    #[cfg(debug_assertions)]
+    fn log_disconnect_diagnostics(&self, disconnected_id: &str) {
+        let connected_id = self.connected_device_id_in_session.as_deref();
+        let is_real = connected_id == Some(disconnected_id);
+        info!(
+            "BLE disconnect diagnostics: event for device {:?}, current view {:?}, this process connected to {:?} => event is {}",
+            disconnected_id,
+            self.view,
+            connected_id.unwrap_or("<none>"),
+            if is_real {
+                "REAL (a connection was established in this session)"
+            } else {
+                "STALE (no connection was established in this session)"
+            }
+        );
     }
 
     pub fn is_idle_on_ble_selection(&self) -> bool {
@@ -1335,6 +1374,8 @@ impl App {
                     self.view = AppView::HeartRateView;
                 }
 
+                self.record_session_connection(&id);
+
                 if self.view == AppView::HeartRateView {
                     if id == self.get_selected_device().unwrap().id {
                         info!("Connected to device {:?}, stopping BLE scan", id);
@@ -1344,6 +1385,8 @@ impl App {
                 }
             }
             DeviceUpdate::DisconnectedEvent(disconnected_id) => {
+                #[cfg(debug_assertions)]
+                self.log_disconnect_diagnostics(&disconnected_id);
                 self.error_message = Some(ErrorPopup::Intermittent(
                     "Disconnected from device!".to_string(),
                 ));
@@ -1509,6 +1552,53 @@ mod tests {
         );
         assert_eq!(app.sub_state, SubState::CharacteristicView);
         assert!(app.selected_characteristics.is_empty());
+    }
+
+    /// 1.1: a `ConnectedEvent` for the selected device records its id, so the disconnect
+    /// diagnostics can later call a teardown "real".
+    #[test]
+    fn connected_event_records_the_device_id_in_session() {
+        let mut app = app_with_one_device("session-flag-connect");
+
+        assert!(app.connected_device_id_in_session.is_none());
+
+        app.device_info_callback(DeviceUpdate::ConnectedEvent("test-device".to_string()));
+
+        assert_eq!(
+            app.connected_device_id_in_session.as_deref(),
+            Some("test-device"),
+            "a connection to the selected device must be recorded for the session"
+        );
+    }
+
+    /// 1.1: a `ConnectedEvent` for a device that is not the selected one must not record
+    /// it, so a later disconnect of the selected device still reads as stale.
+    #[test]
+    fn connected_event_for_another_device_is_not_recorded() {
+        let mut app = app_with_one_device("session-flag-other");
+
+        app.device_info_callback(DeviceUpdate::ConnectedEvent("other-device".to_string()));
+
+        assert!(
+            app.connected_device_id_in_session.is_none(),
+            "only the selected device's connection counts for the session"
+        );
+    }
+
+    /// 1.2: the field starts `None` at app construction and the disconnect path never
+    /// resets it, so a follow-up teardown after a real disconnect still reads as real.
+    #[test]
+    fn disconnect_does_not_reset_the_session_device_id() {
+        let mut app = app_with_one_device("session-flag-disconnect");
+
+        app.device_info_callback(DeviceUpdate::ConnectedEvent("test-device".to_string()));
+        app.device_info_callback(DeviceUpdate::DisconnectedEvent("test-device".to_string()));
+
+        assert_eq!(
+            app.connected_device_id_in_session.as_deref(),
+            Some("test-device"),
+            "a disconnect must not clear the record of what this session connected to"
+        );
     }
 
     /// The device vanished between scanning and inspecting, which is the same code path the
