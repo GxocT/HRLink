@@ -1297,6 +1297,9 @@ impl App {
     }
 
     /// Callback to handle new/updated devices found by the BLE scan thread
+    // The whole device-update state machine lives in one match; splitting it is a
+    // separate refactor, not this change's job.
+    #[allow(clippy::too_many_lines)]
     pub fn device_info_callback(&mut self, new_device_info: DeviceUpdate) {
         match new_device_info {
             DeviceUpdate::DeviceInfo(device) => {
@@ -1401,9 +1404,14 @@ impl App {
             DeviceUpdate::DisconnectedEvent(disconnected_id) => {
                 #[cfg(debug_assertions)]
                 self.log_disconnect_diagnostics(&disconnected_id);
-                self.error_message = Some(ErrorPopup::Intermittent(
-                    "Disconnected from device!".to_string(),
-                ));
+                if self.sub_state == SubState::ConnectingForHeartRate {
+                    // Still connecting: any disconnect now is the BLE actor's own retry
+                    // (incomplete GATT table), not a lost session - the spinner is feedback.
+                } else {
+                    self.error_message = Some(ErrorPopup::Intermittent(
+                        "Disconnected from device!".to_string(),
+                    ));
+                }
                 if (self.view == AppView::HeartRateView || self.is_idle_on_ble_selection())
                     && disconnected_id == self.get_selected_device().unwrap().id
                 {
@@ -1612,6 +1620,38 @@ mod tests {
             app.connected_device_id_in_session.as_deref(),
             Some("test-device"),
             "a disconnect must not clear the record of what this session connected to"
+        );
+    }
+
+    /// A self-initiated disconnect inside the HR connect loop (incomplete GATT table
+    /// retry) happens before any reading, so no "Disconnected" warning may pop up.
+    #[test]
+    fn disconnect_while_connecting_for_hr_shows_no_popup() {
+        let mut app = app_with_one_device("connecting-dc");
+        app.device_info_callback(DeviceUpdate::ConnectedEvent("test-device".to_string()));
+        // The state the app sits in while the BLE actor retries the connection.
+        app.sub_state = SubState::ConnectingForHeartRate;
+
+        app.device_info_callback(DeviceUpdate::DisconnectedEvent("test-device".to_string()));
+
+        assert!(
+            app.error_message.is_none(),
+            "a self-initiated disconnect during connection setup must not warn"
+        );
+    }
+
+    /// The same disconnect once the connecting state is cleared (an established session)
+    /// must still warn, per "lost sensor connections stay visible".
+    #[test]
+    fn disconnect_after_established_session_shows_the_popup() {
+        let mut app = app_with_one_device("established-dc");
+        app.device_info_callback(DeviceUpdate::ConnectedEvent("test-device".to_string()));
+
+        app.device_info_callback(DeviceUpdate::DisconnectedEvent("test-device".to_string()));
+
+        assert!(
+            matches!(app.error_message, Some(ErrorPopup::Intermittent(_))),
+            "losing an established connection must warn"
         );
     }
 
