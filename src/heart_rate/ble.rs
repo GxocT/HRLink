@@ -25,6 +25,14 @@ pub const BATTERY_SERVICE_UUID: Uuid = Uuid::from_u128(0x0000180f_0000_1000_8000
 pub const BATTERY_LEVEL_CHARACTERISTIC_UUID: Uuid =
     Uuid::from_u128(0x00002a19_0000_1000_8000_00805f9b34fb); // 00002a19-0000-1000-8000-00805f9b34fb
 
+/// Pause before the next connect attempt after a fresh connection served an incomplete
+/// GATT table. The sensor and the stack need seconds (not milliseconds) to settle after a
+/// disconnect - re-querying the live connection never completes the table, only a fresh
+/// connect after the settling time gets a complete snapshot. 5 s puts the retry ~20 s after
+/// the original disconnect, at the edge of the observed 16-26 s readiness window; see the
+/// graceful-reconnect-loop change for the field data behind this value.
+const GATT_RETRY_BACKOFF: Duration = Duration::from_secs(5);
+
 struct BleMonitorActor {
     peripheral: DeviceInfo,
     rr_cooldown_amount: usize,
@@ -75,7 +83,7 @@ impl BleMonitorActor {
                                 error!("Couldn't read services from connected device: {e}");
                                 continue 'connection;
                             }
-                            let mut characteristics = device.characteristics();
+                            let characteristics = device.characteristics();
                             let len = characteristics.len();
                             debug!("Found {len} characteristics");
                             // Save battery characteristic if present
@@ -85,48 +93,6 @@ impl BleMonitorActor {
                             {
                                 self.battery_characteristic = Some(characteristic.to_owned());
                                 self.get_monitor_battery(&device).await;
-                            }
-
-                            // Spike: right after (re)connecting the sensor can serve an
-                            // incomplete GATT table. If the HR measurement characteristic is
-                            // missing, re-discover a few times before giving up on this attempt.
-                            if !characteristics
-                                .iter()
-                                .any(|c| c.uuid == HEART_RATE_MEASUREMENT_CHARACTERISTIC_UUID)
-                            {
-                                for pass in 1..=3 {
-                                    #[cfg(debug_assertions)]
-                                    info!(
-                                        "BLE connect diagnostics: HR characteristic missing in initial GATT table ({} characteristics), re-discovery pass {pass}/3",
-                                        characteristics.len()
-                                    );
-                                    tokio::time::sleep(Duration::from_millis(500)).await;
-                                    if let Err(e) = device.discover_services().await {
-                                        debug!("Re-discovery pass {pass} failed: {e}");
-                                        break;
-                                    }
-                                    characteristics = device.characteristics();
-                                    if self.battery_characteristic.is_none()
-                                        && let Some(characteristic) = characteristics
-                                            .iter()
-                                            .find(|c| c.uuid == BATTERY_LEVEL_CHARACTERISTIC_UUID)
-                                    {
-                                        self.battery_characteristic =
-                                            Some(characteristic.to_owned());
-                                        self.get_monitor_battery(&device).await;
-                                    }
-                                    if characteristics
-                                        .iter()
-                                        .any(|c| c.uuid == HEART_RATE_MEASUREMENT_CHARACTERISTIC_UUID)
-                                    {
-                                        #[cfg(debug_assertions)]
-                                        info!(
-                                            "BLE connect diagnostics: HR characteristic found on re-discovery pass {pass} ({} characteristics)",
-                                            characteristics.len()
-                                        );
-                                        break;
-                                    }
-                                }
                             }
 
                             if let Some(characteristic) = characteristics
@@ -139,8 +105,21 @@ impl BleMonitorActor {
                                     continue 'connection;
                                 }
                             } else {
-                                error!("Didn't find HR service during notification setup!");
+                                // Right after a disconnect the sensor serves an incomplete
+                                // GATT table for a while, and the table is a snapshot fixed
+                                // at connect time: re-querying this connection never fixes
+                                // it. Drop it and wait out the settling pause so the retry
+                                // takes a fresh, hopefully complete snapshot.
+                                error!(
+                                    "Didn't find HR service during notification setup! ({len} characteristics)"
+                                );
                                 device.disconnect().await?;
+                                // Cancellable: the console-close handler waits ≤ 2 s for
+                                // this thread, an uninterruptible pause would break shutdown.
+                                tokio::select! {
+                                    () = tokio::time::sleep(GATT_RETRY_BACKOFF) => {}
+                                    () = self.cancel_token.cancelled() => {}
+                                }
                                 continue 'connection;
                             }
 
