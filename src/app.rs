@@ -746,9 +746,11 @@ impl App {
         self.settings.zones.enabled = !self.settings.zones.enabled;
     }
 
-    /// The `t` key: cycle the zone color palette to the next one.
-    pub const fn cycle_zone_theme(&mut self) {
+    /// The `t` key: cycle the zone color palette to the next one and persist the choice,
+    /// so a restart restores the selected theme (mirrors `toggle_zone_view`).
+    pub fn cycle_zone_theme(&mut self) {
         self.settings.zones.theme = self.settings.zones.theme.next();
+        let _ = self.save_settings();
     }
 
     /// Re-derives the painted zone from the latest reading and the `[zones]` settings.
@@ -1371,6 +1373,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::ZoneTheme;
 
     fn temp_config_path(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("hrlink-app-test-{name}.toml"))
@@ -2098,6 +2101,66 @@ mod tests {
             app.settings.tui.view_mode,
             ViewMode::Zones,
             "`v` persists the choice"
+        );
+    }
+
+    /// `t` cycles the zone theme and persists the choice to `zones.theme`, so a restart
+    /// restores the selected theme (mirrors the `v` view-toggle persistence).
+    #[test]
+    fn zone_theme_cycle_persists_the_choice() {
+        let path = temp_config_path("theme-save");
+        let _ = std::fs::remove_file(&path); // start from a clean (default) config
+        let args = TopLevelCmd {
+            config_override: Some(path.clone()),
+            config_required: false,
+            no_save: false,
+            skip_prompts: true,
+            subcommands: None,
+        };
+        let mut app = App::build(&args, Some(CancellationToken::new()));
+        assert_eq!(app.error_message, None, "the test config should load cleanly");
+
+        assert_eq!(app.settings.zones.theme, ZoneTheme::Dim, "the default theme");
+        app.cycle_zone_theme();
+        assert_eq!(
+            app.settings.zones.theme,
+            ZoneTheme::Darker,
+            "`t` advances to the next theme"
+        );
+
+        let on_disk = Settings::load(path, true).expect("the saved file must be valid");
+        assert_eq!(
+            on_disk.zones.theme,
+            ZoneTheme::Darker,
+            "`t` persists the theme to zones.theme"
+        );
+    }
+
+    /// With `-n` (`allow_modifying_config` false) a `t` press advances the in-memory theme but
+    /// leaves the config file untouched.
+    #[test]
+    fn zone_theme_cycle_respects_no_save() {
+        let path = temp_config_path("theme-nosave");
+        // Seed the file with a non-default theme so we can prove `t` does not overwrite it.
+        let mut seeded = Settings::defaults();
+        seeded.zones.theme = ZoneTheme::Ghost;
+        seeded.save(&path).expect("seed the config file");
+
+        let mut app = build_test_app("theme-nosave"); // no_save: true
+        assert_eq!(app.settings.zones.theme, ZoneTheme::Ghost, "the seeded theme");
+
+        app.cycle_zone_theme();
+        assert_eq!(
+            app.settings.zones.theme,
+            ZoneTheme::Dim,
+            "`t` still advances the in-memory theme"
+        );
+
+        let on_disk = Settings::load(path, true).expect("the file must still be valid");
+        assert_eq!(
+            on_disk.zones.theme,
+            ZoneTheme::Ghost,
+            "`-n` leaves the config file untouched"
         );
     }
 }
