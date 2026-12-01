@@ -28,10 +28,11 @@ pub const BATTERY_LEVEL_CHARACTERISTIC_UUID: Uuid =
 /// Pause before the next connect attempt after a fresh connection served an incomplete
 /// GATT table. The sensor and the stack need seconds (not milliseconds) to settle after a
 /// disconnect - re-querying the live connection never completes the table, only a fresh
-/// connect after the settling time gets a complete snapshot. 5 s puts the retry ~20 s after
-/// the original disconnect, at the edge of the observed 16-26 s readiness window; see the
-/// graceful-reconnect-loop change for the field data behind this value.
-const GATT_RETRY_BACKOFF: Duration = Duration::from_secs(5);
+/// connect after the settling time gets a complete snapshot. Field data (2026-12-01, see
+/// the graceful-reconnect-loop design): below ~13 s since the disconnect the table is often
+/// incomplete, by ~18-22 s it is complete; a failing attempt already burns ~8-10 s of slow
+/// GATT, so 10 s puts the retry into the complete-table zone.
+const GATT_RETRY_BACKOFF: Duration = Duration::from_secs(10);
 
 struct BleMonitorActor {
     peripheral: DeviceInfo,
