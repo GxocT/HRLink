@@ -75,7 +75,7 @@ impl BleMonitorActor {
                                 error!("Couldn't read services from connected device: {e}");
                                 continue 'connection;
                             }
-                            let characteristics = device.characteristics();
+                            let mut characteristics = device.characteristics();
                             let len = characteristics.len();
                             debug!("Found {len} characteristics");
                             // Save battery characteristic if present
@@ -85,6 +85,48 @@ impl BleMonitorActor {
                             {
                                 self.battery_characteristic = Some(characteristic.to_owned());
                                 self.get_monitor_battery(&device).await;
+                            }
+
+                            // Spike: right after (re)connecting the sensor can serve an
+                            // incomplete GATT table. If the HR measurement characteristic is
+                            // missing, re-discover a few times before giving up on this attempt.
+                            if !characteristics
+                                .iter()
+                                .any(|c| c.uuid == HEART_RATE_MEASUREMENT_CHARACTERISTIC_UUID)
+                            {
+                                for pass in 1..=3 {
+                                    #[cfg(debug_assertions)]
+                                    info!(
+                                        "BLE connect diagnostics: HR characteristic missing in initial GATT table ({} characteristics), re-discovery pass {pass}/3",
+                                        characteristics.len()
+                                    );
+                                    tokio::time::sleep(Duration::from_millis(500)).await;
+                                    if let Err(e) = device.discover_services().await {
+                                        debug!("Re-discovery pass {pass} failed: {e}");
+                                        break;
+                                    }
+                                    characteristics = device.characteristics();
+                                    if self.battery_characteristic.is_none()
+                                        && let Some(characteristic) = characteristics
+                                            .iter()
+                                            .find(|c| c.uuid == BATTERY_LEVEL_CHARACTERISTIC_UUID)
+                                    {
+                                        self.battery_characteristic =
+                                            Some(characteristic.to_owned());
+                                        self.get_monitor_battery(&device).await;
+                                    }
+                                    if characteristics
+                                        .iter()
+                                        .any(|c| c.uuid == HEART_RATE_MEASUREMENT_CHARACTERISTIC_UUID)
+                                    {
+                                        #[cfg(debug_assertions)]
+                                        info!(
+                                            "BLE connect diagnostics: HR characteristic found on re-discovery pass {pass} ({} characteristics)",
+                                            characteristics.len()
+                                        );
+                                        break;
+                                    }
+                                }
                             }
 
                             if let Some(characteristic) = characteristics
