@@ -25,6 +25,15 @@ pub const BATTERY_SERVICE_UUID: Uuid = Uuid::from_u128(0x0000180f_0000_1000_8000
 pub const BATTERY_LEVEL_CHARACTERISTIC_UUID: Uuid =
     Uuid::from_u128(0x00002a19_0000_1000_8000_00805f9b34fb); // 00002a19-0000-1000-8000-00805f9b34fb
 
+/// Pause before the next connect attempt after a fresh connection served an incomplete
+/// GATT table. The sensor and the stack need seconds (not milliseconds) to settle after a
+/// disconnect - re-querying the live connection never completes the table, only a fresh
+/// connect after the settling time gets a complete snapshot. Field data (2026-12-01, see
+/// the graceful-reconnect-loop design): below ~13 s since the disconnect the table is often
+/// incomplete, by ~18-22 s it is complete; a failing attempt already burns ~8-10 s of slow
+/// GATT, so 10 s puts the retry into the complete-table zone.
+const GATT_RETRY_BACKOFF: Duration = Duration::from_secs(10);
+
 struct BleMonitorActor {
     peripheral: DeviceInfo,
     rr_cooldown_amount: usize,
@@ -97,8 +106,21 @@ impl BleMonitorActor {
                                     continue 'connection;
                                 }
                             } else {
-                                error!("Didn't find HR service during notification setup!");
+                                // Right after a disconnect the sensor serves an incomplete
+                                // GATT table for a while, and the table is a snapshot fixed
+                                // at connect time: re-querying this connection never fixes
+                                // it. Drop it and wait out the settling pause so the retry
+                                // takes a fresh, hopefully complete snapshot.
+                                error!(
+                                    "Didn't find HR service during notification setup! ({len} characteristics)"
+                                );
                                 device.disconnect().await?;
+                                // Cancellable: the console-close handler waits ≤ 2 s for
+                                // this thread, an uninterruptible pause would break shutdown.
+                                tokio::select! {
+                                    () = tokio::time::sleep(GATT_RETRY_BACKOFF) => {}
+                                    () = self.cancel_token.cancelled() => {}
+                                }
                                 continue 'connection;
                             }
 
