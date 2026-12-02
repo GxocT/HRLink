@@ -138,13 +138,17 @@ pub const fn ghost_palette() -> [Color; 5] {
     ]
 }
 
-/// The palette selected by `theme` index (0 = dim … 3 = ghost).
+/// The palette selected by the `ZoneTheme` index: `0 = ghost` (the darkest) through
+/// `3 = dim` (the brightest). Everything the first three arms do not name - the legitimate
+/// `3` and any impossible out-of-range value - gets the brightest palette, so a future
+/// bug stays readable instead of painting the faintest one.
 pub fn palette(theme: u8) -> [Color; 5] {
     match theme {
-        0 => dim_palette(),
-        1 => darker_palette(),
-        2 => darkest_palette(),
-        _ => ghost_palette(),
+        0 => ghost_palette(),
+        1 => darkest_palette(),
+        2 => darker_palette(),
+        // `3` is `dim`, and anything past it stays on the readable palette too.
+        _ => dim_palette(),
     }
 }
 
@@ -216,5 +220,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The theme index is the `ZoneTheme` order: darkest palette first, brightest last.
+    /// An out-of-range index cannot come from `ZoneTheme::index` and stays readable.
+    #[test]
+    fn palette_indexes_follow_the_theme_order() {
+        assert_eq!(palette(0), ghost_palette(), "index 0 is the darkest theme");
+        assert_eq!(palette(1), darkest_palette());
+        assert_eq!(palette(2), darker_palette());
+        assert_eq!(
+            palette(3),
+            dim_palette(),
+            "the last index is the brightest theme"
+        );
+        assert_eq!(
+            palette(4),
+            dim_palette(),
+            "an unreachable out-of-range index falls back to the readable palette"
+        );
     }
 }

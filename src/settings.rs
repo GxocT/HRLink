@@ -113,46 +113,48 @@ pub struct DummySettings {
     pub loops_before_dc: u16,
 }
 
-/// The zone color theme. `dim` is the default; unknown values are
-/// load errors naming the value, so a future theme name never loads silently. The hand
-/// serde impls exist for the same `config`-crate enum reason as [`ViewMode`].
+/// The zone color theme, declared darkest palette first: `ghost` is the default and
+/// unknown values are load errors naming the value, so a future theme name never loads
+/// silently. The hand serde impls exist for the same `config`-crate enum reason as
+/// [`ViewMode`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ZoneTheme {
     #[default]
-    Dim,
-    Darker,
-    Darkest,
     Ghost,
+    Darkest,
+    Darker,
+    Dim,
 }
 
 impl ZoneTheme {
-    /// The next theme in the cycle (wraps around).
+    /// Every theme, darkest palette first. This order is the contract: the enum
+    /// declaration, `index` and the palette table in [`crate::zones::palette`] all follow
+    /// it, and `next` walks it as the dashboard's `t` cycle (dark toward bright).
+    pub const ALL: [Self; 4] = [Self::Ghost, Self::Darkest, Self::Darker, Self::Dim];
+
+    /// The next theme in the cycle: one step lighter, wrapping the brightest back to
+    /// the darkest.
     pub const fn next(self) -> Self {
-        match self {
-            Self::Dim => Self::Darker,
-            Self::Darker => Self::Darkest,
-            Self::Darkest => Self::Ghost,
-            Self::Ghost => Self::Dim,
-        }
+        Self::ALL[(self.index() as usize + 1) % Self::ALL.len()]
     }
 
-    /// The zero-based index used to look up the palette.
+    /// The zero-based index used to look up the palette: its position in [`Self::ALL`].
     pub const fn index(self) -> u8 {
         match self {
-            Self::Dim => 0,
-            Self::Darker => 1,
-            Self::Darkest => 2,
-            Self::Ghost => 3,
+            Self::Ghost => 0,
+            Self::Darkest => 1,
+            Self::Darker => 2,
+            Self::Dim => 3,
         }
     }
 
-    /// The display name shown in the hint line.
+    /// The theme's config-file name (the hint line shows a static `[t → theme]`).
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Dim => "dim",
-            Self::Darker => "darker",
-            Self::Darkest => "darkest",
             Self::Ghost => "ghost",
+            Self::Darkest => "darkest",
+            Self::Darker => "darker",
+            Self::Dim => "dim",
         }
     }
 }
@@ -388,7 +390,7 @@ impl Settings {
             .set_default("dummy.loops_before_dc", 2)?
             .set_default("zones.enabled", true)?
             .set_default("zones.max_bpm", 190)?
-            .set_default("zones.theme", "dim")?
+            .set_default("zones.theme", "ghost")?
             .build()?;
 
         // Strict configuration: the `config` crate merges every source into one table, so a
@@ -747,8 +749,29 @@ mod tests {
             .expect("defaults should load without a [zones] section");
         assert!(settings.zones.enabled);
         assert_eq!(settings.zones.max_bpm, 190);
-        assert_eq!(settings.zones.theme, ZoneTheme::Dim);
+        assert_eq!(settings.zones.theme, ZoneTheme::Ghost);
         assert_eq!(settings.tui.view_mode, ViewMode::BpmRr);
+    }
+
+    /// `t`'s walk: the cycle starts on the darkest palette and lightens one step per press,
+    /// wrapping back to the start - the order `ZoneTheme::ALL` and the enum declare.
+    #[test]
+    fn the_theme_cycle_walks_dark_to_bright_and_wraps() {
+        assert_eq!(
+            ZoneTheme::default(),
+            ZoneTheme::Ghost,
+            "the default theme is the darkest palette"
+        );
+        let mut theme = ZoneTheme::default();
+        for expected in [
+            ZoneTheme::Darkest,
+            ZoneTheme::Darker,
+            ZoneTheme::Dim,
+            ZoneTheme::Ghost,
+        ] {
+            theme = theme.next();
+            assert_eq!(theme, expected, "each press lightens one step");
+        }
     }
 
     #[test]
@@ -829,7 +852,7 @@ mod tests {
         );
         assert_eq!(
             zones.get("theme").and_then(toml::Value::as_str),
-            Some("dim")
+            Some("ghost")
         );
         let tui = parsed
             .get("tui")

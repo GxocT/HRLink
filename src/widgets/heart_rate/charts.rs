@@ -426,6 +426,9 @@ mod tests {
         app.chart_mid_bpm = 125.0;
         app.settings.zones.enabled = zones_enabled;
         app.settings.zones.max_bpm = 180;
+        // The band-color tests expect the dim palette, so pin the theme rather than
+        // inheriting whatever the shipped default happens to be.
+        app.settings.zones.theme = crate::settings::ZoneTheme::Dim;
         app.bpm_dataset = vec![(0.0, 95.0), (1.0, 115.0), (2.0, 135.0), (3.0, 150.0)];
         app
     }
