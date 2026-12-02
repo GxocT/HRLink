@@ -14,8 +14,8 @@ use crate::{
 };
 
 /// The editable settings slice: each row is `(key, current value, is toggle)`, in the
-/// order the App methods address them by index. `zones.theme` stays absent: with one
-/// theme there is nothing to choose.
+/// order the App methods address them by index. `zones.theme` stays absent by design: the
+/// four palettes are cycled by the dashboard's `t` key, not edited on this screen.
 pub fn settings_rows(draft: &SettingsDraft) -> Vec<(&'static str, String, bool)> {
     let toggle = |value: bool| (if value { "on" } else { "off" }).to_string();
     vec![
@@ -81,10 +81,7 @@ fn preview_lines(max_bpm: u16, zone_theme: ZoneTheme) -> Vec<Line<'static>> {
         "colors: ",
         Style::default().fg(theme::FG_MUTED),
     )];
-    for (i, zone) in [Zone::Z1, Zone::Z2, Zone::Z3, Zone::Z4, Zone::Z5]
-        .into_iter()
-        .enumerate()
-    {
+    for (i, zone) in Zone::ALL.into_iter().enumerate() {
         if i > 0 {
             swatches.push(Span::raw(" "));
         }
@@ -301,7 +298,7 @@ mod tests {
             text.contains("108 / 126 / 144 / 162"),
             "a 180 maximum names its boundaries: {text}"
         );
-        for zone in [Zone::Z1, Zone::Z2, Zone::Z3, Zone::Z4, Zone::Z5] {
+        for zone in Zone::ALL {
             assert!(
                 text.contains(zone.name()),
                 "the preview names {}: {text}",
@@ -310,10 +307,7 @@ mod tests {
         }
 
         let palette = dim_palette();
-        for (i, zone) in [Zone::Z1, Zone::Z2, Zone::Z3, Zone::Z4, Zone::Z5]
-            .into_iter()
-            .enumerate()
-        {
+        for (i, zone) in Zone::ALL.into_iter().enumerate() {
             let swatch = &lines[1].spans[i * 2 + 1];
             assert_eq!(
                 swatch.style.fg,

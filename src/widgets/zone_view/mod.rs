@@ -2,7 +2,13 @@
 //! current zone's color, and the zone-painted rolling BPM chart below it. No RR data
 //! appears anywhere on this screen, so the shared table keeps every column but RR.
 
-pub mod zone_chart;
+mod zone_chart;
+
+// `zone_ranges` is the one thing another module needs: the dashboard chart paints its
+// legend from the same ranges the zone chart plots. Everything else in `zone_chart` - the
+// widget itself, its legend and its run splitter - stays inside this module. `mod widgets`
+// is private to the crate, so `pub` here never reaches outside it.
+pub use zone_chart::zone_ranges;
 
 use ratatui::{
     Frame,

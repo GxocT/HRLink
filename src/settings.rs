@@ -30,8 +30,9 @@ pub struct MiscSettings {
     pub rr_file_path: String,
 }
 
-/// Which dashboard screen a run starts on. The session-only `v` override never
-/// touches this value.
+/// Which dashboard screen the app shows. `tui.view_mode` is the only source of the view:
+/// the `v` quick toggle writes this same value, so there is no session-only override to
+/// keep in step with it.
 ///
 /// Serde is implemented by hand: the `config` crate's enum deserializer only matches
 /// declared variant names, so a lowercase string value would never reach a renamed

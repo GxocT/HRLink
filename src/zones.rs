@@ -15,6 +15,11 @@ pub enum Zone {
 }
 
 impl Zone {
+    /// Every zone, easiest to hardest. The order is the contract the legends, the settings
+    /// preview and the palette index all rely on, so the call sites iterate this instead of
+    /// spelling the five out.
+    pub const ALL: [Self; 5] = [Self::Z1, Self::Z2, Self::Z3, Self::Z4, Self::Z5];
+
     /// The zone's zero-based position: the index into a zone palette.
     pub const fn index(self) -> usize {
         match self {
