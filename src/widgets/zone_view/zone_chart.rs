@@ -166,7 +166,7 @@ pub fn zone_legend(
 ) -> (Paragraph<'static>, Rect) {
     // Always use the dim (brightest) palette for readability, regardless of selected theme.
     let palette = dim_palette();
-    let labels: Vec<Line<'static>> = [Zone::Z1, Zone::Z2, Zone::Z3, Zone::Z4, Zone::Z5]
+    let labels: Vec<Line<'static>> = Zone::ALL
         .into_iter()
         .zip(zone_ranges(boundaries, max_bpm))
         .map(|(zone, (low, high))| {

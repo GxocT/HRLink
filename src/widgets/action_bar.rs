@@ -216,7 +216,10 @@ mod tests {
         );
 
         // The call shape `ui.rs` actually uses: the effective view, zones disabled.
-        let zones_off = render_line(dashboard_action_bar(true, Some(ViewMode::BpmRr), false), 120);
+        let zones_off = render_line(
+            dashboard_action_bar(true, Some(ViewMode::BpmRr), false),
+            120,
+        );
         assert!(
             zones_off.contains("[v → zones]"),
             "the view switch is named even while zones are disabled: {zones_off:?}"

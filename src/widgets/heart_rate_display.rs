@@ -19,8 +19,8 @@ pub const CHART_RR_VERT_MARGIN: f64 = 0.1;
 
 pub fn heart_rate_display(app: &App, frame: &mut Frame, area: Rect) {
     // The zone screen keeps the status table but replaces everything below it, so it
-    // takes the area as a whole; the effective view pins itself to BPM+RR whenever
-    // zones are disabled.
+    // takes the area as a whole. The effective view follows `tui.view_mode` alone: the
+    // zone bands can be off while this screen is shown.
     if app.effective_view() == ViewMode::Zones {
         render_zone_view(frame, area, app);
         return;

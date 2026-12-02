@@ -807,9 +807,9 @@ impl App {
     }
 
     /// Re-derives the painted zone from the latest reading and the `[zones]` settings.
-    /// While zones are disabled there is no zone to paint, so the value is `None` and the
-    /// zone view stays unreachable. Called on every accepted reading and whenever the
-    /// `[zones]` settings change.
+    /// While zones are disabled there is no zone to paint, so the value is `None`; the zone
+    /// view itself stays reachable through `v`, and its chart paints from `zone_of` anyway.
+    /// Called on every accepted reading and whenever the `[zones]` settings change.
     pub fn recompute_zone(&mut self) {
         if !self.settings.zones.enabled {
             self.current_zone = None;
@@ -820,15 +820,16 @@ impl App {
             Some(boundaries.zone_of(f64::from(self.heart_rate_status.heart_rate_bpm)));
     }
 
-    /// The dashboard screen to render: the persisted `tui.view_mode` is the start, the `v`
-    /// quick toggle overrides it for the running session, and zones disabled pin the view
-    /// to BPM+RR so the zone screen is never shown.
+    /// The dashboard screen to render: `tui.view_mode` is the only source, written both by
+    /// the `v` quick toggle and by the settings row. `zones.enabled` does not pin it - the
+    /// zone screen stays reachable while the background bands are off.
     pub fn effective_view(&self) -> ViewMode {
         self.settings.tui.view_mode
     }
 
-    /// The dashboard's `v` toggle: switches between the BPM+RR and zone views and
-    /// persists the choice to the config file. Inert while zones are disabled.
+    /// The dashboard's `v` toggle: switches between the BPM+RR and zone views by writing
+    /// `tui.view_mode`, and persists the choice to the config file. Never inert - `v` is a
+    /// screen switch, independent of the zone background bands.
     pub fn toggle_zone_view(&mut self) {
         self.settings.tui.view_mode = if self.effective_view() == ViewMode::Zones {
             ViewMode::BpmRr
@@ -1867,11 +1868,13 @@ mod tests {
         assert_eq!(app.settings.tui.chart_rr_max, 1.5);
     }
 
-    /// 6.1: the `zones.enabled` row is a toggle that commits through the usual rules:
-    /// the painted zone disappears and the view pins itself to BPM+RR.
+    /// 6.1: the `zones.enabled` row is a toggle that commits through the usual rules: the
+    /// painted zone disappears, and the row leaves `tui.view_mode` alone - the zone bands
+    /// and the dashboard view are independent.
     #[test]
-    fn the_zones_enabled_row_toggles_and_pinnings_the_view() {
+    fn the_zones_enabled_row_toggles_and_leaves_the_view_alone() {
         let mut app = build_test_app("settings-zones-toggle");
+        app.settings.tui.view_mode = ViewMode::Zones;
         app.open_settings();
         app.settings_state.select(Some(SETTINGS_ROW_ZONES_ENABLED));
         app.activate_settings_row();
@@ -1881,9 +1884,14 @@ mod tests {
         assert!(!draft.zones_enabled, "the draft mirrors the toggle");
         assert_eq!(app.current_zone, None, "disabled zones paint no zone");
         assert_eq!(
+            app.settings.tui.view_mode,
+            ViewMode::Zones,
+            "turning the bands off does not pin the view: the zone screen stays reachable"
+        );
+        assert_eq!(
             app.effective_view(),
-            ViewMode::BpmRr,
-            "the view pins to BPM+RR"
+            ViewMode::Zones,
+            "the rendered view follows `tui.view_mode` alone"
         );
     }
 
