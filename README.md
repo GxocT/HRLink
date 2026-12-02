@@ -26,7 +26,7 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 3. The TUI title shows the published URL (default `http://127.0.0.1:62151/bpm`) — point your
    client at it
 
-## 📸 Screenshots
+## 🖥️ Screenshots
 
 <img src="assets/screenshots/scr_01.png" width="400" alt="BPM+RR view"> &nbsp;&nbsp;&nbsp; <img src="assets/screenshots/scr_02.png" width="400" alt="Zones view">
 
