@@ -55,10 +55,13 @@ pub(crate) mod tests {
     use super::*;
     use crate::app::App;
     use crate::args::TopLevelCmd;
+    use crate::heart_rate::HeartRateStatus;
+    use crate::zones::{Zone, dim_palette};
     use ratatui::{
         Terminal,
         backend::{Backend, ClearType, WindowSize},
         layout::{Position, Size},
+        style::Color,
     };
     use tokio_util::sync::CancellationToken;
 
@@ -147,6 +150,28 @@ pub(crate) mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// Renders the dashboard and returns the colors of the painted series cells in column
+    /// order. Both charts paint samples and segments with the `Dot` marker, so a painted cell
+    /// carries `•` and keeps the color of the dataset that painted it last.
+    fn painted_series_colors(app: &App) -> Vec<Color> {
+        let backend = NullBackend {
+            size: Size::new(100, 30),
+        };
+        let mut terminal = Terminal::new(backend).expect("a null backend never errors");
+        let frame = terminal
+            .draw(|f| {
+                let area = f.area();
+                heart_rate_display(app, f, area);
+            })
+            .expect("rendering never fails on the null backend");
+        let buffer = frame.buffer;
+        (0..buffer.area.height)
+            .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+            .filter(|(x, y)| buffer[(*x, *y)].symbol() == "•")
+            .map(|(x, y)| buffer[(x, y)].fg)
+            .collect()
     }
 
     /// The dashboard layout re-derives from the RR switch every frame: the BPM chart is
@@ -302,5 +327,97 @@ pub(crate) mod tests {
             "the zone screen renders after the row"
         );
         assert!(!content.contains("Histogram"), "the BPM+RR charts are gone");
+    }
+
+    /// The first accepted reading reaches the zone chart through the bounds the app derives
+    /// for it (`append_to_history` -> `update_session_stats` -> the chart's `y_bounds`), so it
+    /// is painted before a second reading exists to form a segment.
+    #[test]
+    fn the_first_accepted_reading_paints_a_point_on_the_zone_chart() {
+        let mut app = dashboard_app("first-reading");
+        app.settings.zones.enabled = true;
+        app.settings.zones.max_bpm = 180; // boundaries 108/126/144/162
+        app.settings.tui.view_mode = ViewMode::Zones;
+
+        app.append_to_history(&HeartRateStatus {
+            heart_rate_bpm: 130,
+            ..HeartRateStatus::default()
+        });
+        assert_eq!(app.bpm_dataset.len(), 1, "one reading, nothing to connect");
+        assert!(
+            app.chart_high_bpm > app.chart_low_bpm,
+            "the first reading opens a non-zero tick window: {}..{}",
+            app.chart_low_bpm,
+            app.chart_high_bpm
+        );
+
+        assert_eq!(
+            painted_series_colors(&app),
+            vec![dim_palette()[Zone::Z3.index()]],
+            "the lone 130 BPM reading paints exactly one Z3 point"
+        );
+    }
+
+    /// The RR chart toggle belongs to the BPM+RR screen: hiding it leaves the zone chart
+    /// following every accepted reading, because the BPM dataset is built regardless of the
+    /// `[tui]` RR switch.
+    #[test]
+    fn the_zone_chart_keeps_following_readings_when_rr_is_hidden() {
+        let mut app = dashboard_app("zone-chart-rr-hidden");
+        app.settings.zones.enabled = true;
+        app.settings.zones.max_bpm = 180; // boundaries 108/126/144/162
+        app.settings.tui.view_mode = ViewMode::Zones;
+        app.settings.tui.chart_rr_enabled = false;
+
+        for bpm in [130, 150] {
+            app.append_to_history(&HeartRateStatus {
+                heart_rate_bpm: bpm,
+                ..HeartRateStatus::default()
+            });
+        }
+
+        let content = dashboard_content(&app);
+        assert!(content.contains("Zones"), "the zone chart is on screen");
+        let colors = painted_series_colors(&app);
+        assert!(
+            !colors.is_empty(),
+            "hiding the RR chart leaves the zone series painted: {content:?}"
+        );
+        assert!(
+            colors.contains(&dim_palette()[Zone::Z4.index()]),
+            "the 130 -> 150 segment carries the Z4 color of its higher endpoint"
+        );
+    }
+
+    /// `v` and the settings row write the same `tui.view_mode`, so there is no second view
+    /// state to reconcile: after `v` has switched the dashboard, activating the row drives the
+    /// view from the next frame and the row's value is what the dashboard shows.
+    #[test]
+    fn the_view_mode_row_drives_the_view_after_v_switched_it() {
+        use crate::app::SETTINGS_ROW_VIEW_MODE;
+        let mut app = dashboard_app("view-row-after-v");
+        app.toggle_zone_view();
+        assert!(
+            dashboard_content(&app).contains("Zones"),
+            "`v` reached the zone view"
+        );
+
+        app.open_settings();
+        app.settings_state.select(Some(SETTINGS_ROW_VIEW_MODE));
+        app.activate_settings_row();
+        let draft = app.settings_draft.as_ref().expect("the screen stays open");
+        assert_eq!(
+            draft.view_mode,
+            ViewMode::BpmRr,
+            "the row flipped the stored view back"
+        );
+        app.close_settings();
+
+        let content = dashboard_content(&app);
+        assert!(
+            content.contains("Histogram"),
+            "the row's view renders from the next frame"
+        );
+        assert!(!content.contains("Zones"), "no zone screen is left over");
     }
 }
