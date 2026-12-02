@@ -19,16 +19,16 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 - 🔁 Quick reconnect to the saved device on startup
 - 🧪 Dummy mode — test the outputs without owning a sensor
 
-## 📸 Screenshots
-
-<img src="assets/screenshots/scr_01.png" width="400" alt="BPM+RR view"> &nbsp;&nbsp;&nbsp; <img src="assets/screenshots/scr_02.png" width="400" alt="Zones view">
-
 ## 🚀 Usage
 
 1. Run `hrlink.exe`
 2. Power on the sensor, pick it in the device list, press `enter`
 3. The TUI title shows the published URL (default `http://127.0.0.1:62151/bpm`) — point your
    client at it
+
+## 📸 Screenshots
+
+<img src="assets/screenshots/scr_01.png" width="400" alt="BPM+RR view"> &nbsp;&nbsp;&nbsp; <img src="assets/screenshots/scr_02.png" width="400" alt="Zones view">
 
 ## ⚙️ Configuration
 
