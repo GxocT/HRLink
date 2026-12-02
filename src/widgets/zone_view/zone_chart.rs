@@ -3,7 +3,9 @@
 //! heart-rate zone. Ratatui's `Chart` styles a whole dataset at once, so the window is
 //! split into maximal same-zone runs drawn in order - one dataset per run. A run keeps
 //! its last sample and the next run opens with that same sample, so the segment drawn
-//! later owns the shared cell, which is the rule the dashboard chart follows too.
+//! later owns the shared cell, which is the rule the dashboard chart follows too. A window
+//! of one sample is a one-point run: `Chart` paints the points of every dataset, so the
+//! first accepted reading is visible before there is a second one to connect it to.
 
 use ratatui::{
     Frame,
@@ -21,16 +23,19 @@ use ratatui_macros::span;
 use crate::app::App;
 use crate::widgets::heart_rate_display::CHART_BPM_MAX_ELEMENTS;
 use crate::widgets::theme;
-use crate::{
-    settings::ZoneTheme,
-    zones::{Boundaries, Zone, dim_palette, palette},
-};
+use crate::zones::{Boundaries, Zone, dim_palette};
 
 /// The maximal stretches of adjacent samples whose segments all paint the same zone, in
 /// draw order, each with the zone it paints. Consecutive runs share their boundary
 /// sample: the earlier run ends on it and the later one starts from it, so painting the
 /// runs in order leaves the later zone's color on the shared cell.
 fn zone_runs(dataset: &[(f64, f64)], boundaries: Boundaries) -> Vec<(Zone, Vec<(f64, f64)>)> {
+    // A lone sample has no pair to connect, but `Chart` paints the points of every dataset
+    // before it walks the segments, so the first accepted reading already shows - in the
+    // reading's own zone, there being no second endpoint to lift the color.
+    if let [only] = dataset {
+        return vec![(boundaries.zone_of(only.1), vec![*only])];
+    }
     let mut runs: Vec<(Zone, Vec<(f64, f64)>)> = Vec::new();
     for pair in dataset.windows(2) {
         let zone = boundaries.segment_zone(pair[0].1, pair[1].1);
@@ -81,7 +86,6 @@ pub struct ZoneChart<'a> {
     y_mid: f64,
     y_high: f64,
     boundaries: Boundaries,
-    theme: ZoneTheme,
 }
 
 impl<'a> ZoneChart<'a> {
@@ -91,7 +95,6 @@ impl<'a> ZoneChart<'a> {
         dataset: &'a [(f64, f64)],
         y_ticks: (f64, f64, f64),
         boundaries: Boundaries,
-        theme: ZoneTheme,
     ) -> Self {
         Self {
             dataset,
@@ -99,14 +102,13 @@ impl<'a> ZoneChart<'a> {
             y_mid: y_ticks.1,
             y_high: y_ticks.2,
             boundaries,
-            theme,
         }
     }
 }
 
 impl Widget for ZoneChart<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let palette = palette(self.theme.index());
+        let palette = dim_palette();
         let runs = zone_runs(self.dataset, self.boundaries);
         let datasets: Vec<Dataset> = runs
             .iter()
@@ -164,7 +166,7 @@ pub fn zone_legend(
 ) -> (Paragraph<'static>, Rect) {
     // Always use the dim (brightest) palette for readability, regardless of selected theme.
     let palette = dim_palette();
-    let labels: Vec<Line<'static>> = [Zone::Z1, Zone::Z2, Zone::Z3, Zone::Z4, Zone::Z5]
+    let labels: Vec<Line<'static>> = Zone::ALL
         .into_iter()
         .zip(zone_ranges(boundaries, max_bpm))
         .map(|(zone, (low, high))| {
@@ -202,12 +204,10 @@ pub fn zone_legend(
 /// and the Z1..Z5 popup naming each zone's BPM range.
 pub fn render_zone_chart(f: &mut Frame, area: Rect, app: &App) {
     let boundaries = Boundaries::from_max_bpm(app.settings.zones.max_bpm);
-    let theme = app.settings.zones.theme;
     let chart = ZoneChart::new(
         &app.bpm_dataset,
         (app.chart_low_bpm, app.chart_mid_bpm, app.chart_high_bpm),
         boundaries,
-        theme,
     );
     f.render_widget(chart, area);
     let (legend, legend_area) = zone_legend(area, boundaries, app.settings.zones.max_bpm);
@@ -237,6 +237,21 @@ mod tests {
             .join("\n")
     }
 
+    /// The painted series cells in column order. The chart paints samples and segments with
+    /// the `Dot` marker, so every painted cell carries `•` and keeps the color of the dataset
+    /// that painted it last.
+    fn painted_series(buf: &Buffer) -> Vec<(u16, u16, Color)> {
+        let mut dots: Vec<(u16, u16, Color)> = (0..buf.area.height)
+            .flat_map(|y| {
+                (0..buf.area.width)
+                    .map(move |x| (x, y, buf[(x, y)].fg))
+                    .filter(|(x, y, _)| buf[(*x, *y)].symbol() == "•")
+            })
+            .collect();
+        dots.sort_by_key(|(x, y, _)| (*x, *y));
+        dots
+    }
+
     /// One stretch per same-zone group, in order, and a run boundary splits a crossing
     /// pair into two stretches that share their boundary sample - the seam rule: the run
     /// drawn later repaints the shared point.
@@ -251,10 +266,10 @@ mod tests {
         assert_eq!(runs[1].1, vec![(1.0, 105.0), (2.0, 130.0), (3.0, 132.0)]);
     }
 
-    /// Inside one zone the whole window stays a single dataset, and a window with fewer
-    /// than two samples has nothing to connect.
+    /// Inside one zone the whole window stays a single dataset, an empty window has no run,
+    /// and a lone sample is a one-point run in its own zone.
     #[test]
-    fn one_zone_one_run_and_short_windows_have_none() {
+    fn one_zone_one_run_and_an_empty_window_has_none() {
         let dataset = [(0.0, 109.0), (1.0, 120.0), (2.0, 115.0)];
         let runs = zone_runs(&dataset, boundaries_180());
         assert_eq!(runs.len(), 1, "one Z2 stretch");
@@ -268,8 +283,8 @@ mod tests {
         );
         assert_eq!(
             zone_runs(&[(0.0, 150.0)], boundaries_180()),
-            [],
-            "one sample has nothing to connect"
+            [(Zone::Z4, vec![(0.0, 150.0)])],
+            "a lone sample is a one-point run in the zone it belongs to"
         );
     }
 
@@ -282,18 +297,107 @@ mod tests {
         assert_eq!(boundaries.segment_zone(130.0, 127.0), Zone::Z3);
     }
 
+    /// A lone accepted reading is already a series: `Chart` paints the points of every
+    /// dataset before it walks the segments, so a single sample shows as one dot in the
+    /// color of its own zone - and the next reading turns that point into a segment. The
+    /// tick window brackets the samples on purpose: the fix is about painting the point,
+    /// not about how a degenerate `[bpm, bpm]` window maps it.
+    #[test]
+    fn one_reading_paints_a_point_and_the_next_a_segment() {
+        // 130 BPM at an 180 maximum sits in Z3.
+        let dataset = [(0.0, 130.0)];
+        let chart = ZoneChart::new(&dataset, (120.0, 130.0, 140.0), boundaries_180());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
+        chart.render(buf.area, &mut buf);
+        let content = buffer_content(&buf);
+
+        let series = painted_series(&buf);
+        assert_eq!(
+            series.len(),
+            1,
+            "the lone reading paints exactly one cell: {content:?}"
+        );
+        assert_eq!(
+            series[0].2,
+            dim_palette()[Zone::Z3.index()],
+            "the point carries the reading's own zone color: {content:?}"
+        );
+
+        // The next reading turns the point into a segment: the pair is one run, painted in
+        // the zone of its higher endpoint (130 is Z3, 150 is Z4 at an 180 maximum).
+        let dataset = [(0.0, 130.0), (1.0, 150.0)];
+        let chart = ZoneChart::new(&dataset, (120.0, 135.0, 150.0), boundaries_180());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
+        chart.render(buf.area, &mut buf);
+        let content = buffer_content(&buf);
+
+        let series = painted_series(&buf);
+        assert!(
+            series.len() > 1,
+            "the second reading turns the point into a segment: {content:?}"
+        );
+        assert!(
+            series
+                .iter()
+                .all(|(_, _, fg)| *fg == dim_palette()[Zone::Z4.index()]),
+            "the segment paints the higher endpoint's zone: {content:?}"
+        );
+    }
+
+    /// The seam rule read back out of the buffer at a fixed geometry: the two runs share
+    /// their boundary sample, and the run painted later owns that cell. The cells of the
+    /// three samples are asserted one by one, so a `ratatui` upgrade that maps samples to
+    /// cells differently fails here instead of quietly repainting the picture.
+    #[test]
+    fn the_later_run_keeps_the_shared_cell() {
+        // 105 -> 110 is a Z2 stretch, 110 -> 130 crosses into Z3: two runs that share the
+        // `(20.0, 110.0)` sample.
+        let dataset = [(0.0, 105.0), (20.0, 110.0), (40.0, 130.0)];
+        let chart = ZoneChart::new(&dataset, (100.0, 115.0, 130.0), boundaries_180());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
+        chart.render(buf.area, &mut buf);
+        let content = buffer_content(&buf);
+        let dim = dim_palette();
+        let series = painted_series(&buf);
+
+        // Each sample keeps a cell of its own, in increasing columns.
+        for (x, y) in [(7_u16, 9_u16), (12, 7), (17, 1)] {
+            assert_eq!(
+                buf[(x, y)].symbol(),
+                "•",
+                "the sample painted at ({x}, {y}) keeps its own cell: {content:?}"
+            );
+        }
+
+        assert_eq!(
+            buf[(11, 7)].fg,
+            dim[Zone::Z2.index()],
+            "the Z2 run paints up to the boundary sample: {content:?}"
+        );
+        assert_eq!(
+            buf[(12, 7)].fg,
+            dim[Zone::Z3.index()],
+            "the shared boundary cell carries the Z3 run painted after it: {content:?}"
+        );
+        let last_z2_column = series
+            .iter()
+            .filter(|(_, _, fg)| *fg == dim[Zone::Z2.index()])
+            .map(|(x, _, _)| *x)
+            .max();
+        assert_eq!(
+            last_z2_column,
+            Some(11),
+            "no Z2 color survives at or past the seam cell: {content:?}"
+        );
+    }
+
     /// The chart block names itself, the BPM ticks keep the padded dashboard shape, the
     /// plot area keeps the vertical axis line the dashboard chart draws, and the series
     /// is painted in the zones' colors.
     #[test]
     fn the_chart_shows_bpm_ticks_and_the_zone_legend() {
         let dataset = [(0.0, 100.0), (1.0, 105.0), (2.0, 130.0)];
-        let chart = ZoneChart::new(
-            &dataset,
-            (100.0, 115.0, 130.0),
-            boundaries_180(),
-            ZoneTheme::Dim,
-        );
+        let chart = ZoneChart::new(&dataset, (100.0, 115.0, 130.0), boundaries_180());
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
         chart.render(buf.area, &mut buf);
         let (legend, legend_area) = zone_legend(buf.area, boundaries_180(), 180);
@@ -388,6 +492,34 @@ mod tests {
         );
     }
 
+    /// The series (the per-zone line) is always painted in the brightest (`dim`) palette:
+    /// the `theme` field no longer exists, so no selected theme can recolor it. Every dot
+    /// marker (the series) must carry a dim color, never a darker/ghost theme color.
+    #[test]
+    fn the_series_is_always_painted_in_the_brightest_palette() {
+        // At an 180 maximum (boundaries 108/126/144/162) the points sit in Z1 and Z3.
+        let dataset = [(0.0, 100.0), (1.0, 130.0)];
+        let chart = ZoneChart::new(&dataset, (90.0, 115.0, 140.0), boundaries_180());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
+        chart.render(buf.area, &mut buf);
+
+        let dim = dim_palette();
+        let mut dots = 0;
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                if buf[(x, y)].symbol() == "•" {
+                    dots += 1;
+                    assert!(
+                        dim.iter().any(|c| *c == buf[(x, y)].fg),
+                        "a series dot is painted in a non-dim (non-brightest) color: {:?}",
+                        buf[(x, y)].fg
+                    );
+                }
+            }
+        }
+        assert!(dots > 0, "the dataset produces a visible series of dots");
+    }
+
     /// The legend ranges follow the zone boundaries: every zone starts at its boundary
     /// rounded up and ends one BPM before the next one starts, Z1 starts at 0 and Z5
     /// ends at the configured maximum. A fractional boundary belongs to the harder zone.
@@ -408,10 +540,11 @@ mod tests {
     }
 
     /// Before the first reading there is nothing to connect: the chart keeps its frame
-    /// and labels but paints no series.
+    /// and labels but paints no series. The dot check is the one that matters here - this
+    /// chart paints with `Marker::Dot`, so a Braille-only check would not see a stray point.
     #[test]
     fn no_readings_means_an_empty_chart() {
-        let chart = ZoneChart::new(&[], (0.0, 0.0, 0.0), boundaries_180(), ZoneTheme::Dim);
+        let chart = ZoneChart::new(&[], (0.0, 0.0, 0.0), boundaries_180());
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
         chart.render(buf.area, &mut buf);
         let content = buffer_content(&buf);
@@ -420,6 +553,10 @@ mod tests {
                 .chars()
                 .any(|c| ('\u{2800}'..='\u{28ff}').contains(&c)),
             "the chart holds no segments before the first reading: {content:?}"
+        );
+        assert!(
+            painted_series(&buf).is_empty(),
+            "the chart holds no point markers before the first reading: {content:?}"
         );
         assert!(content.contains("Zones"), "the chart frame is still drawn");
     }

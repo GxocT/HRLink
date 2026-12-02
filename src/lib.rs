@@ -27,6 +27,8 @@ pub mod errors;
 
 mod app;
 mod company_codes;
+#[cfg(windows)]
+mod console_ctrl;
 mod heart_rate;
 mod http;
 mod logging;
@@ -103,6 +105,14 @@ pub async fn run_tui(mut arg_config: TopLevelCmd) -> AppResult<()> {
 
     let mut app = App::build(&arg_config, None);
 
+    // Closing the console window (X) must not kill the process instantly: the handler
+    // triggers the same graceful shutdown as `q`/Ctrl+C and waits for the BLE link to
+    // come down before letting the process go.
+    #[cfg(windows)]
+    if let Some(done_rx) = app.shutdown_done_rx.take() {
+        console_ctrl::install(app.cancel_app.clone(), done_rx);
+    }
+
     // Initialize the terminal user interface.
     let backend = CrosstermBackend::new(io::stdout());
     let terminal = Terminal::new(backend)?;
@@ -118,10 +128,15 @@ pub async fn run_tui(mut arg_config: TopLevelCmd) -> AppResult<()> {
     app.init(&arg_config);
 
     // Start the main loop.
-    while !app.cancel_app.is_cancelled() {
+    let cancel_app = app.cancel_app.clone();
+    while !cancel_app.is_cancelled() {
         // Render the user interface.
         tui.draw(&mut app)?;
         tokio::select! {
+            biased;
+            // A cancel from another thread (the console close handler) must wake an idle
+            // loop at once instead of waiting for the next event or HR update.
+            () = cancel_app.cancelled() => break,
             // Handle Crossterm events.
             val = tui.events.next() => {
                 match val {

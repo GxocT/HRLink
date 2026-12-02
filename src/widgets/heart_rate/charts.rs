@@ -44,25 +44,17 @@ fn zone_legend_only(graph_area: Rect, app: &App) -> Option<(Paragraph<'static>, 
     }
     let bounds = Boundaries::from_max_bpm(app.settings.zones.max_bpm);
     let pal = dim_palette();
-    let ranges =
-        crate::widgets::zone_view::zone_chart::zone_ranges(bounds, app.settings.zones.max_bpm);
-    let text: Vec<Line<'static>> = [
-        crate::zones::Zone::Z1,
-        crate::zones::Zone::Z2,
-        crate::zones::Zone::Z3,
-        crate::zones::Zone::Z4,
-        crate::zones::Zone::Z5,
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(i, zone)| {
-        let (low, high) = ranges[i];
-        Line::from(ratatui::text::Span::styled(
-            format!("{} [{}-{}]", zone.name(), low, high),
-            ratatui::style::Style::default().fg(pal[i]),
-        ))
-    })
-    .collect();
+    let ranges = crate::widgets::zone_view::zone_ranges(bounds, app.settings.zones.max_bpm);
+    let text: Vec<Line<'static>> = crate::zones::Zone::ALL
+        .into_iter()
+        .zip(ranges)
+        .map(|(zone, (low, high))| {
+            Line::from(ratatui::text::Span::styled(
+                format!("{} [{}-{}]", zone.name(), low, high),
+                ratatui::style::Style::default().fg(pal[zone.index()]),
+            ))
+        })
+        .collect();
 
     let max_line_length = text.iter().map(Line::width).max().unwrap_or_default();
 
@@ -434,6 +426,9 @@ mod tests {
         app.chart_mid_bpm = 125.0;
         app.settings.zones.enabled = zones_enabled;
         app.settings.zones.max_bpm = 180;
+        // The band-color tests expect the dim palette, so pin the theme rather than
+        // inheriting whatever the shipped default happens to be.
+        app.settings.zones.theme = crate::settings::ZoneTheme::Dim;
         app.bpm_dataset = vec![(0.0, 95.0), (1.0, 115.0), (2.0, 135.0), (3.0, 150.0)];
         app
     }

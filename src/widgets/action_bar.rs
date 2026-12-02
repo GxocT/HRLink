@@ -53,9 +53,13 @@ pub fn action_bar(
 /// The bottom hint row of the heart rate dashboard: the keys that actually work there
 /// (`q`/`s`/`c` belong to the device list, not this screen), the chart quick toggles
 /// naming the action they currently perform on the BPM+RR screen only (the zone screen
-/// has no chart toggles to offer), the view switch naming its target while zones are
-/// enabled (`zones_view` is the effective view, `None` with zones off), and the version,
-/// which keeps its place at the right edge because these hints always leave room for it.
+/// has no chart toggles to offer), the view switch naming the view it switches to, and
+/// the version, which keeps its place at the right edge because these hints always leave
+/// room for it.
+/// The dashboard always passes `Some(effective_view())` (see `ui.rs`), so the view switch
+/// is named in the running app even while zones are disabled - the zone screen stays
+/// reachable through `v`. `zones_view: None` only drops the hint for callers that have no
+/// dashboard view to name, which is what the `None` tests cover.
 pub fn dashboard_action_bar(
     rr_visible: bool,
     zones_view: Option<ViewMode>,
@@ -69,11 +73,15 @@ pub fn dashboard_action_bar(
             "[r → show RR]".to_string()
         });
     }
-    if zones_enabled {
-        hints.push("[z → bg off]".to_string());
-        hints.push("[t → theme]".to_string());
-    } else {
-        hints.push("[z → bg on]".to_string());
+    // The zone background (`z`) and palette (`t`) toggles belong to the BPM+RR view; the zone
+    // screen is a pure readout, so neither is hinted there (mirroring the `r` hint gate above).
+    if !matches!(zones_view, Some(ViewMode::Zones)) {
+        if zones_enabled {
+            hints.push("[z → bg off]".to_string());
+            hints.push("[t → theme]".to_string());
+        } else {
+            hints.push("[z → bg on]".to_string());
+        }
     }
     if let Some(view) = zones_view {
         hints.push(if view == ViewMode::Zones {
@@ -178,8 +186,9 @@ mod tests {
         }
     }
 
-    /// The view switch is hinted by its target: the zones view from the BPM+RR screen
-    /// and back from the zones screen, and the hint disappears with zones disabled.
+    /// The view switch is hinted by its target: the zones view from the BPM+RR screen and
+    /// back from the zones screen, and it stays named with zones disabled, because the
+    /// dashboard always passes the effective view and the zone screen stays reachable.
     #[test]
     fn dashboard_hints_the_view_switch_by_its_target() {
         let bpm_view = render_line(dashboard_action_bar(true, Some(ViewMode::BpmRr), true), 120);
@@ -206,10 +215,40 @@ mod tests {
             "the zone view has no chart toggle to hint: {zone_view:?}"
         );
 
-        let zones_off = render_line(dashboard_action_bar(true, None, false), 120);
+        // The call shape `ui.rs` actually uses: the effective view, zones disabled.
+        let zones_off = render_line(
+            dashboard_action_bar(true, Some(ViewMode::BpmRr), false),
+            120,
+        );
         assert!(
-            !zones_off.contains("[v →"),
-            "no view hint while zones are disabled: {zones_off:?}"
+            zones_off.contains("[v → zones]"),
+            "the view switch is named even while zones are disabled: {zones_off:?}"
+        );
+        assert!(
+            zones_off.contains("[z → bg on]") && !zones_off.contains("[t →"),
+            "with zones off, `z` offers to turn them on and `t` has nothing to cycle: {zones_off:?}"
+        );
+    }
+
+    /// The `t` theme hint is shown on the BPM+RR view but hidden on the zone screen: the zone
+    /// screen is fully theme-independent, so it offers no theme toggle to hint.
+    #[test]
+    fn the_theme_hint_is_hidden_on_the_zone_view() {
+        let bpm_view = render_line(dashboard_action_bar(true, Some(ViewMode::BpmRr), true), 120);
+        assert!(
+            bpm_view.contains("[t → theme]"),
+            "the BPM+RR view hints the theme toggle: {bpm_view:?}"
+        );
+
+        let zone_view = render_line(dashboard_action_bar(true, Some(ViewMode::Zones), true), 120);
+        assert!(
+            !zone_view.contains("[t → theme]"),
+            "the zone view has no theme toggle to hint: {zone_view:?}"
+        );
+        // The zone background toggle is also hidden on the zone screen: it is a pure readout.
+        assert!(
+            !zone_view.contains("[z →"),
+            "the zone view has no band toggle to hint: {zone_view:?}"
         );
     }
 }

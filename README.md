@@ -11,13 +11,10 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 - 📡 HTTP endpoint serving the current BPM — poll it from any client, no extra scripts
 - 📝 `bpm` and `rr` files, one value each — perfect for an OBS Text Source
 - 📈 Terminal UI: live BPM, RR interval, battery, session high/low, BPM/RR charts
-- 🎚️ Heart-rate zones: a second screen keeps the same readout table, paints its BPM cell
-  in the current zone's color and colors the BPM chart and its BPM scale by zone, with a
-  vertical legend naming each zone's BPM range (bounds at 60/70/80/90 % of `max_bpm`)
-- ⌨️ Quick keys on the BPM+RR screen: `r` shows/hides the RR chart (the BPM chart is
-  always visible), `z` toggles the zone background bands, `t` cycles the four zone
-  palettes — all session-only, the saved config is untouched. `v` switches between the
-  BPM+RR and zones views and saves the choice as the start view (`tui.view_mode`)
+- 🎚️ Heart-rate zones: a second screen with the BPM cell and chart colored by zone
+  (bounds at 60/70/80/90 % of `max_bpm`) and a legend naming each zone's range
+- ⌨️ Quick keys: `r` toggles the RR chart, `z` the zone background bands (session-only), `t` the
+  zone palette (saved); `v` switches the view and saves it as the start view
 - 📊 Session average and last-2-minute average shown next to the session high/low
 - 🔁 Quick reconnect to the saved device on startup
 - 🧪 Dummy mode — test the outputs without owning a sensor
@@ -28,6 +25,10 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 2. Power on the sensor, pick it in the device list, press `enter`
 3. The TUI title shows the published URL (default `http://127.0.0.1:62151/bpm`) — point your
    client at it
+
+## 🖥️ Screenshots
+
+<img src="assets/screenshots/scr_01.png" width="400" alt="BPM+RR view"> &nbsp;&nbsp;&nbsp; <img src="assets/screenshots/scr_02.png" width="400" alt="Zones view">
 
 ## ⚙️ Configuration
 
@@ -62,7 +63,7 @@ with the defaults (skipped with `-n/--no_save`).
 | `tui.view_mode` | `bpm_rr` | which dashboard view a run starts with: `bpm_rr` or `zones` |
 | `zones.enabled` | `true` | compute the current zone and paint the zone background bands in the BPM+RR chart (`z` toggles the bands, session-only); the zones view stays reachable via `v` either way |
 | `zones.max_bpm` | `190` | your maximum BPM (100-250); zone bounds sit at 60/70/80/90 % of it |
-| `zones.theme` | `dim` | zone color theme: `dim`, `darker`, `darkest`, `ghost` (cycle with `t`) |
+| `zones.theme` | `ghost` | zone color theme, darkest first: `ghost`, `darkest`, `darker`, `dim` (cycle with `t`, saved) |
 
 ## 🔧 Building
 
