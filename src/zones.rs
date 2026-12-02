@@ -217,4 +217,19 @@ mod tests {
             }
         }
     }
+
+    /// The theme index is the `ZoneTheme` order: darkest palette first, brightest last.
+    /// An out-of-range index cannot come from `ZoneTheme::index` and stays readable.
+    #[test]
+    fn palette_indexes_follow_the_theme_order() {
+        assert_eq!(palette(0), ghost_palette(), "index 0 is the darkest theme");
+        assert_eq!(palette(1), darkest_palette());
+        assert_eq!(palette(2), darker_palette());
+        assert_eq!(palette(3), dim_palette(), "the last index is the brightest theme");
+        assert_eq!(
+            palette(4),
+            dim_palette(),
+            "an unreachable out-of-range index falls back to the readable palette"
+        );
+    }
 }

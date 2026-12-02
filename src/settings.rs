@@ -747,8 +747,29 @@ mod tests {
             .expect("defaults should load without a [zones] section");
         assert!(settings.zones.enabled);
         assert_eq!(settings.zones.max_bpm, 190);
-        assert_eq!(settings.zones.theme, ZoneTheme::Dim);
+        assert_eq!(settings.zones.theme, ZoneTheme::Ghost);
         assert_eq!(settings.tui.view_mode, ViewMode::BpmRr);
+    }
+
+    /// `t`'s walk: the cycle starts on the darkest palette and lightens one step per press,
+    /// wrapping back to the start - the order `ZoneTheme::ALL` and the enum declare.
+    #[test]
+    fn the_theme_cycle_walks_dark_to_bright_and_wraps() {
+        assert_eq!(
+            ZoneTheme::default(),
+            ZoneTheme::Ghost,
+            "the default theme is the darkest palette"
+        );
+        let mut theme = ZoneTheme::default();
+        for expected in [
+            ZoneTheme::Darkest,
+            ZoneTheme::Darker,
+            ZoneTheme::Dim,
+            ZoneTheme::Ghost,
+        ] {
+            theme = theme.next();
+            assert_eq!(theme, expected, "each press lightens one step");
+        }
     }
 
     #[test]

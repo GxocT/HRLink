@@ -2277,20 +2277,20 @@ mod tests {
 
         assert_eq!(
             app.settings.zones.theme,
-            ZoneTheme::Dim,
-            "the default theme"
+            ZoneTheme::Ghost,
+            "the default theme is the darkest palette"
         );
         app.cycle_zone_theme();
         assert_eq!(
             app.settings.zones.theme,
-            ZoneTheme::Darker,
-            "`t` advances to the next theme"
+            ZoneTheme::Darkest,
+            "`t` lightens one step from the darkest palette"
         );
 
         let on_disk = Settings::load(path, true).expect("the saved file must be valid");
         assert_eq!(
             on_disk.zones.theme,
-            ZoneTheme::Darker,
+            ZoneTheme::Darkest,
             "`t` persists the theme to zones.theme"
         );
     }
@@ -2302,27 +2302,23 @@ mod tests {
         let path = temp_config_path("theme-nosave");
         // Seed the file with a non-default theme so we can prove `t` does not overwrite it.
         let mut seeded = Settings::defaults();
-        seeded.zones.theme = ZoneTheme::Ghost;
+        seeded.zones.theme = ZoneTheme::Dim;
         seeded.save(&path).expect("seed the config file");
 
         let mut app = build_test_app("theme-nosave"); // no_save: true
-        assert_eq!(
-            app.settings.zones.theme,
-            ZoneTheme::Ghost,
-            "the seeded theme"
-        );
+        assert_eq!(app.settings.zones.theme, ZoneTheme::Dim, "the seeded theme");
 
         app.cycle_zone_theme();
         assert_eq!(
             app.settings.zones.theme,
-            ZoneTheme::Dim,
-            "`t` still advances the in-memory theme"
+            ZoneTheme::Ghost,
+            "`t` still advances the in-memory theme, wrapping the brightest back to the darkest"
         );
 
         let on_disk = Settings::load(path, true).expect("the file must still be valid");
         assert_eq!(
             on_disk.zones.theme,
-            ZoneTheme::Ghost,
+            ZoneTheme::Dim,
             "`-n` leaves the config file untouched"
         );
     }
