@@ -21,7 +21,7 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 
 ## 📸 Screenshots
 
-<img src="assets/screenshots/scr_01.png" width="400" alt="BPM+RR view"> <img src="assets/screenshots/scr_02.png" width="400" alt="Zones view">
+<img src="assets/screenshots/scr_01.png" width="400" alt="BPM+RR view"> &nbsp;&nbsp;&nbsp; <img src="assets/screenshots/scr_02.png" width="400" alt="Zones view">
 
 ## 🚀 Usage
 
