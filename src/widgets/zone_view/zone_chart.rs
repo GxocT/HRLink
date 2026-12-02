@@ -344,6 +344,53 @@ mod tests {
         );
     }
 
+    /// The seam rule read back out of the buffer at a fixed geometry: the two runs share
+    /// their boundary sample, and the run painted later owns that cell. The cells of the
+    /// three samples are asserted one by one, so a `ratatui` upgrade that maps samples to
+    /// cells differently fails here instead of quietly repainting the picture.
+    #[test]
+    fn the_later_run_keeps_the_shared_cell() {
+        // 105 -> 110 is a Z2 stretch, 110 -> 130 crosses into Z3: two runs that share the
+        // `(20.0, 110.0)` sample.
+        let dataset = [(0.0, 105.0), (20.0, 110.0), (40.0, 130.0)];
+        let chart = ZoneChart::new(&dataset, (100.0, 115.0, 130.0), boundaries_180());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
+        chart.render(buf.area, &mut buf);
+        let content = buffer_content(&buf);
+        let dim = dim_palette();
+        let series = painted_series(&buf);
+
+        // Each sample keeps a cell of its own, in increasing columns.
+        for (x, y) in [(7_u16, 9_u16), (12, 7), (17, 1)] {
+            assert_eq!(
+                buf[(x, y)].symbol(),
+                "•",
+                "the sample painted at ({x}, {y}) keeps its own cell: {content:?}"
+            );
+        }
+
+        assert_eq!(
+            buf[(11, 7)].fg,
+            dim[Zone::Z2.index()],
+            "the Z2 run paints up to the boundary sample: {content:?}"
+        );
+        assert_eq!(
+            buf[(12, 7)].fg,
+            dim[Zone::Z3.index()],
+            "the shared boundary cell carries the Z3 run painted after it: {content:?}"
+        );
+        let last_z2_column = series
+            .iter()
+            .filter(|(_, _, fg)| *fg == dim[Zone::Z2.index()])
+            .map(|(x, _, _)| *x)
+            .max();
+        assert_eq!(
+            last_z2_column,
+            Some(11),
+            "no Z2 color survives at or past the seam cell: {content:?}"
+        );
+    }
+
     /// The chart block names itself, the BPM ticks keep the padded dashboard shape, the
     /// plot area keeps the vertical axis line the dashboard chart draws, and the series
     /// is painted in the zones' colors.
