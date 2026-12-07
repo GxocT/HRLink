@@ -20,7 +20,7 @@ pub const HTTP_SCHEME: &str = "http";
 /// The default published address: `host:port/path` without a scheme.
 pub const DEFAULT_HTTP_URL: &str = "127.0.0.1:62151/bpm";
 
-#[derive(Debug, Deserialize, Serialize, Clone, Default, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, Clone, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct MiscSettings {
     log_level: String,
@@ -92,7 +92,7 @@ pub struct TuiSettings {
     pub view_mode: ViewMode,
 }
 
-#[derive(Debug, Deserialize, Serialize, Default, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BLESettings {
     pub never_ask_to_save: bool,
@@ -187,7 +187,7 @@ impl serde::Serialize for ZoneTheme {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone, Default, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, Clone, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ZoneSettings {
     pub enabled: bool,
@@ -200,7 +200,7 @@ pub struct ZoneSettings {
 pub const ZONE_MAX_BPM_RANGE: std::ops::RangeInclusive<u16> = 100..=250;
 
 /// The published address: `host:port/path` with no URI scheme in the stored value.
-#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct HttpSettings {
     pub enabled: bool,

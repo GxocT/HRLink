@@ -481,17 +481,20 @@ mod tests {
                 "application/json".to_string()
             ]
         );
-        assert!(accept_values("Host: example\r\n").is_empty());
+        assert_eq!(
+            accept_values("Host: example\r\n"),
+            Vec::<String>::new(),
+            "a request without an Accept header yields no accepted formats"
+        );
     }
 
     #[test]
     fn negotiation_follows_the_accept_list() {
         let format = |accept: Option<&str>| {
             // Simulate the header block the connection reader hands over.
-            let values = match accept {
-                Some(value) => accept_values(&format!("Accept: {value}\r\n")),
-                None => Vec::new(),
-            };
+            let values = accept.map_or_else(Vec::new, |value| {
+                accept_values(&format!("Accept: {value}\r\n"))
+            });
             negotiate_format(&values)
         };
         // Absent header and wildcards stay on the plain-text default.
