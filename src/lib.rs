@@ -35,6 +35,7 @@ mod logging;
 mod macros;
 mod panic_handler;
 mod scan;
+mod session;
 mod settings;
 mod structs;
 mod utils;

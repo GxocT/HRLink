@@ -29,6 +29,12 @@ pub struct HeartRateStatus {
     pub rr_intervals: Vec<Duration>,
     pub battery_level: BatteryLevel,
     pub timestamp: DateTime<Local>,
+    /// Skin-contact detection from the measurement status byte: `None` when the sensor
+    /// does not support detection (or in dummy mode).
+    pub sensor_contact: Option<bool>,
+    /// Energy expenditure from the measurement flags: cumulative since connection, in the
+    /// sensor's reported unit; `None` when the sensor does not report it.
+    pub energy_expended: Option<u16>,
 }
 
 // Only used as a backup if the HRM doesn't support

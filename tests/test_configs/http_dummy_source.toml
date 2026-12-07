@@ -14,3 +14,6 @@ low_bpm = 86
 high_bpm = 88
 bpm_speed = 2.0
 loops_before_dc = 0
+
+[session]
+enabled = false

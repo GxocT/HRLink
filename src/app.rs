@@ -34,7 +34,9 @@ use crate::{
     heart_rate::HeartRateStatus,
     heart_rate::ble::start_notification_thread,
     logging::file_logging_thread,
+    logging::session_logging_thread,
     scan::{bluetooth_event_thread, get_characteristics},
+    session::resolve_session_dir,
     structs::{Characteristic, DeviceInfo},
     widgets::heart_rate_display::{
         CHART_BPM_MAX_ELEMENTS, CHART_BPM_VERT_MARGIN, CHART_RR_MAX_ELEMENTS, CHART_RR_VERT_MARGIN,
@@ -61,6 +63,18 @@ pub enum DeviceUpdate {
 #[derive(Debug, Clone)]
 pub enum AppUpdate {
     HeartRateStatus(HeartRateStatus),
+    /// The HR link was established with this device. Emitted by the BLE actor after a
+    /// successful subscribe, and again after every reconnect: the session record takes
+    /// its device identity from here and resets its energy baseline.
+    DeviceConnected {
+        name: String,
+        address: String,
+    },
+    /// An established HR link stopped delivering data (the actor's no-data watchdog, or
+    /// the notification stream ending without cancellation). The BLE actor is the single
+    /// source of truth for link loss; the OS-level events in `scan.rs` stay UI-only, so a
+    /// dropout is never counted twice.
+    ConnectionLost,
     /// The publisher bound successfully: the canonical URL a consumer can poll.
     HttpReady(String),
     /// A replacement publisher could not bind: the app restores the previous address.
@@ -202,6 +216,7 @@ pub struct App {
     pub ble_thread_handle: Option<JoinHandle<()>>,
     pub hr_thread_handle: Option<JoinHandle<()>>,
     pub file_logging_handle: Option<JoinHandle<()>>,
+    pub session_logging_handle: Option<JoinHandle<()>>,
     pub dummy_thread_handle: Option<JoinHandle<()>>,
     pub http_thread_handle: Option<JoinHandle<()>>,
     // Per-actor cancellation so the HTTP publisher can be stopped and re-spawned at
@@ -326,6 +341,7 @@ impl App {
             ble_thread_handle: None,
             hr_thread_handle: None,
             file_logging_handle: None,
+            session_logging_handle: None,
             dummy_thread_handle: None,
             http_thread_handle: None,
             http_cancel: None,
@@ -420,6 +436,10 @@ impl App {
                         }
                         self.heart_rate_status = data;
                         self.recompute_zone();
+                    }
+                    AppUpdate::DeviceConnected { .. } | AppUpdate::ConnectionLost => {
+                        // Typed link events for the session actors; the UI's disconnect
+                        // feedback comes from the popups the BLE actor broadcasts itself.
                     }
                     AppUpdate::Error(error) => self.handle_error_update(error),
                     AppUpdate::HttpReady(url) => {
@@ -575,6 +595,32 @@ impl App {
                 .await
             }));
         }
+
+        // The session actor spawns once per run: one app run is one session, and its
+        // boundaries (start time, zone maximum) are fixed here, not by later settings.
+        if self.settings.session.enabled {
+            let config_dir = self
+                .config_path
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new("."));
+            let session_dir = resolve_session_dir(&self.settings.session.dir, config_dir);
+            let max_bpm = self.settings.zones.max_bpm;
+            let shutdown_requested_clone = self.cancel_actors.clone();
+            let broadcast_rx = self.broadcast_tx.subscribe();
+            let broadcast_tx = self.broadcast_tx.clone();
+
+            debug!("Spawning Session Logging thread");
+            self.session_logging_handle = Some(tokio::spawn(async move {
+                session_logging_thread(
+                    broadcast_rx,
+                    broadcast_tx,
+                    session_dir,
+                    max_bpm,
+                    shutdown_requested_clone,
+                )
+                .await;
+            }));
+        }
     }
 
     pub fn start_dummy_thread(&mut self, seconds_override: Option<f32>, vhs_prefill: bool) {
@@ -639,12 +685,6 @@ impl App {
             }
         }
 
-        // The BLE link is down (or its join timed out): tell the console-control handler
-        // it can let the process go.
-        if let Some(tx) = self.shutdown_done_tx.take() {
-            let _ = tx.send(());
-        }
-
         if let Some(handle) = self.hr_thread_handle.take() {
             debug!("Joining HR thread");
             if let Err(err) = timeout(duration, handle).await {
@@ -657,6 +697,21 @@ impl App {
             if let Err(err) = timeout(duration, handle).await {
                 error!("Failed to join File Logging thread: {:?}", err);
             }
+        }
+
+        if let Some(handle) = self.session_logging_handle.take() {
+            debug!("Joining Session Logging thread");
+            if let Err(err) = timeout(duration, handle).await {
+                error!("Failed to join Session Logging thread: {:?}", err);
+            }
+        }
+
+        // The BLE link is down (or its join timed out) and the session record has landed:
+        // tell the console-control handler it can let the process go. It used to fire right
+        // after the BLE join, which raced the session actor's finalization write — the
+        // handler's `process::exit` could land mid-record.
+        if let Some(tx) = self.shutdown_done_tx.take() {
+            let _ = tx.send(());
         }
 
         if let Some(handle) = self.dummy_thread_handle.take() {

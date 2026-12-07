@@ -61,6 +61,14 @@ pub fn load(config_path: PathBuf, required: bool) -> Result<Settings, AppError> 
         ))));
     }
 
+    // `session.dir` must point somewhere: an empty value would resolve to the
+    // configuration file's own directory, scattering session files beside the config.
+    if settings.session.dir.trim().is_empty() {
+        return Err(AppError::Config(ConfigError::msg(
+            "session.dir: the directory must not be empty".to_string(),
+        )));
+    }
+
     Ok(settings)
 }
 
@@ -138,14 +146,18 @@ mod tests {
     #[test]
     fn scalar_types_are_strict() {
         let path = temp_config_path("strict-ok");
-        std::fs::write(&path, "[tui]\nchart_rr_max = 2\n").expect("temp config should be writable");
+        std::fs::write(
+            &path,
+            "[tui]\nchart_rr_max = 2\n[session]\nenabled = true\ndir = \"sessions\"\n",
+        )
+        .expect("temp config should be writable");
         let settings = Settings::load(path.clone(), true)
             .expect("an integer for a float key is a valid value");
         let _ = std::fs::remove_file(&path);
         assert_eq!(settings.tui.chart_rr_max, 2.0);
 
         let path = temp_config_path("strict-bool");
-        std::fs::write(&path, "[dummy]\nenabled = \"yes\"\n")
+        std::fs::write(&path, "[session]\nenabled = \"yes\"\ndir = \"sessions\"\n")
             .expect("temp config should be writable");
         let error = Settings::load(path.clone(), true)
             .expect_err("a string is not a boolean, coercion is gone");

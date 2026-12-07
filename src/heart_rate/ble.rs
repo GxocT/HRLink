@@ -15,7 +15,8 @@ use uuid::Uuid;
 
 use crate::broadcast;
 
-use super::measurement::parse_hrm;
+use super::measurement::{HeartRateMeasurement, parse_hrm};
+use chrono::{DateTime, Local};
 
 pub const HEART_RATE_SERVICE_UUID: Uuid = Uuid::from_u128(0x0000180d_0000_1000_8000_00805f9b34fb); // 0000180d-0000-1000-8000-00805f9b34fb
 pub const HEART_RATE_MEASUREMENT_CHARACTERISTIC_UUID: Uuid =
@@ -133,6 +134,18 @@ impl BleMonitorActor {
                                 }
                             };
 
+                            // The HR link is live: the session record takes its device identity
+                            // from here and resets its energy baseline; re-emitted after every
+                            // reconnect. The UI's connect feedback stays on the DeviceUpdate
+                            // channel.
+                            broadcast!(
+                                broadcast_tx,
+                                AppUpdate::DeviceConnected {
+                                    name: self.peripheral.name.clone(),
+                                    address: self.peripheral.address.clone(),
+                                }
+                            );
+
                             self.notification_loop(broadcast_tx, notification_stream, &device).await?;
 
                             info!("Heart Rate Monitor stream closed!");
@@ -140,6 +153,11 @@ impl BleMonitorActor {
                             if self.cancel_token.is_cancelled() {
                                 break 'connection;
                             }
+                            // Typed link-loss event for the session actors: the BLE actor owns
+                            // the HR connection, so it is the single source of truth. The
+                            // OS-level events in scan.rs stay UI-only, and the popup below is
+                            // unchanged.
+                            broadcast!(broadcast_tx, AppUpdate::ConnectionLost);
                             broadcast!(broadcast_tx, ErrorPopup::Intermittent(
                                 "Connection timed out".into(),
                             ));
@@ -236,11 +254,24 @@ impl BleMonitorActor {
             self.rr_left_to_burn.saturating_sub(new_interval_count)
         };
 
+        Self::build_status(&new_hr_status, rr_intervals, self.battery_level, timestamp)
+    }
+    /// Maps a parsed measurement onto the bus status. Kept apart from `handle_ble_hr`'s
+    /// RR burn-off so the mapping — including the sensor contact and energy pass-through —
+    /// is unit-testable without a BLE actor.
+    const fn build_status(
+        measurement: &HeartRateMeasurement,
+        rr_intervals: Vec<Duration>,
+        battery_level: BatteryLevel,
+        timestamp: DateTime<Local>,
+    ) -> HeartRateStatus {
         HeartRateStatus {
-            heart_rate_bpm: new_hr_status.bpm,
+            heart_rate_bpm: measurement.bpm,
             rr_intervals,
-            battery_level: self.battery_level,
+            battery_level,
             timestamp,
+            sensor_contact: measurement.is_sensor_contact_detected,
+            energy_expended: measurement.energy_expended,
         }
     }
     async fn get_monitor_battery(&mut self, device: &btleplug::platform::Peripheral) {
@@ -279,5 +310,53 @@ pub async fn start_notification_thread(
         error!("Fatal BLE Error: {e}");
         let message = "Fatal BLE Error";
         broadcast!(broadcast_tx, ErrorPopup::detailed(message, e));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BatteryLevel, BleMonitorActor, HeartRateMeasurement};
+    use crate::heart_rate::HeartRateStatus;
+    use std::time::Duration;
+
+    #[test]
+    fn build_status_passes_through_contact_and_energy() {
+        let measurement = HeartRateMeasurement {
+            bpm: 132,
+            is_sensor_contact_detected: Some(true),
+            energy_expended: Some(523),
+            rr_intervals: vec![Duration::from_millis(900)],
+        };
+        let timestamp = chrono::Local::now();
+        let status: HeartRateStatus = BleMonitorActor::build_status(
+            &measurement,
+            vec![Duration::from_millis(900)],
+            BatteryLevel::Level(80),
+            timestamp,
+        );
+        assert_eq!(status.heart_rate_bpm, 132);
+        assert_eq!(status.sensor_contact, Some(true));
+        assert_eq!(status.energy_expended, Some(523));
+        assert_eq!(status.rr_intervals.len(), 1);
+        assert_eq!(status.battery_level, BatteryLevel::Level(80));
+        assert_eq!(status.timestamp, timestamp);
+    }
+
+    #[test]
+    fn build_status_keeps_unsupported_fields_as_none() {
+        let measurement = HeartRateMeasurement {
+            bpm: 70,
+            is_sensor_contact_detected: None,
+            energy_expended: None,
+            rr_intervals: vec![],
+        };
+        let status = BleMonitorActor::build_status(
+            &measurement,
+            vec![],
+            BatteryLevel::NotReported,
+            chrono::Local::now(),
+        );
+        assert_eq!(status.sensor_contact, None);
+        assert_eq!(status.energy_expended, None);
     }
 }

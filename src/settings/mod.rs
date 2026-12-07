@@ -29,7 +29,7 @@ impl ConfigError {
 
 /// The only top-level sections this configuration accepts. Everything else in a config file
 /// is a load error, so a leftover upstream section is reported instead of silently dropped.
-const ACCEPTED_SECTIONS: [&str; 6] = ["ble", "http", "misc", "dummy", "tui", "zones"];
+const ACCEPTED_SECTIONS: [&str; 7] = ["ble", "http", "misc", "dummy", "tui", "zones", "session"];
 
 /// The only address scheme this app serves. It is never part of a stored value; `http://`
 /// is what the UI and the dashboard display in front of the address.
@@ -37,6 +37,9 @@ pub const HTTP_SCHEME: &str = "http";
 
 /// The default published address: `host:port/path` without a scheme.
 pub const DEFAULT_HTTP_URL: &str = "127.0.0.1:62151/bpm";
+
+/// The default session-record directory, relative to the configuration file's directory.
+pub const DEFAULT_SESSION_DIR: &str = "sessions";
 
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -298,6 +301,25 @@ impl Default for ZoneSettings {
 /// the offending value. The settings field validates against the same range.
 pub const ZONE_MAX_BPM_RANGE: std::ops::RangeInclusive<u16> = 100..=250;
 
+/// Session recording: whether the app writes a per-session JSON record plus HTML report, and
+/// the directory they go to. Like `[misc]`/`[ble]`/`[dummy]`, a change needs an actor restart
+/// (the session actor spawns at init), so the section stays out of the settings editor.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct SessionSettings {
+    pub enabled: bool,
+    pub dir: String,
+}
+
+impl Default for SessionSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            dir: DEFAULT_SESSION_DIR.to_string(),
+        }
+    }
+}
+
 /// The published address: `host:port/path` with no URI scheme in the stored value.
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -434,6 +456,7 @@ pub struct Settings {
     pub dummy: DummySettings,
     pub tui: TuiSettings,
     pub zones: ZoneSettings,
+    pub session: SessionSettings,
 }
 
 impl Settings {
@@ -679,11 +702,11 @@ mod tests {
         let path = temp_config_path("all-sections");
         std::fs::write(
             &path,
-            "[ble]\nsaved_name = \"Polar H10\"\n\n[http]\nenabled = true\nurl = \"127.0.0.1:63222/bpm\"\n\n[misc]\nlog_level = \"info\"\n\n[dummy]\nenabled = false\n\n[tui]\nsession_stats_use_12hr = true\n\n[zones]\nenabled = true\nmax_bpm = 188\ntheme = \"dim\"\n",
+            "[ble]\nsaved_name = \"Polar H10\"\n\n[http]\nenabled = true\nurl = \"127.0.0.1:63222/bpm\"\n\n[misc]\nlog_level = \"info\"\n\n[dummy]\nenabled = false\n\n[tui]\nsession_stats_use_12hr = true\n\n[zones]\nenabled = true\nmax_bpm = 188\ntheme = \"dim\"\n\n[session]\nenabled = true\ndir = \"training\"\n",
         )
         .expect("temp config should be writable");
         let settings = Settings::load(path.clone(), true)
-            .expect("a config holding all six accepted sections should load");
+            .expect("a config holding all seven accepted sections should load");
         let _ = std::fs::remove_file(&path);
 
         assert_eq!(settings.ble.saved_name, "Polar H10");
@@ -692,6 +715,8 @@ mod tests {
         assert!(settings.tui.session_stats_use_12hr);
         assert_eq!(settings.zones.max_bpm, 188);
         assert_eq!(settings.zones.theme, ZoneTheme::Dim);
+        assert!(settings.session.enabled);
+        assert_eq!(settings.session.dir, "training");
     }
 
     #[test]
@@ -876,5 +901,67 @@ mod tests {
         );
         assert_eq!(reloaded.zones.max_bpm, settings.zones.max_bpm);
         assert_eq!(reloaded.tui.view_mode, settings.tui.view_mode);
+    }
+
+    /// A config carrying no `[session]` section still gets the shipped defaults.
+    #[test]
+    fn session_defaults_apply_without_the_section() {
+        let settings = Settings::load(temp_config_path("session-default"), false)
+            .expect("defaults should load without a [session] section");
+        assert!(settings.session.enabled);
+        assert_eq!(settings.session.dir, DEFAULT_SESSION_DIR);
+    }
+
+    /// Custom `[session]` values load and survive a save round trip: the saved file carries
+    /// the section with its full key set (the write shape covers all seven sections).
+    #[test]
+    fn session_overrides_round_trip() {
+        let path = temp_config_path("session-override");
+        std::fs::write(&path, "[session]\nenabled = false\ndir = \"training\"\n")
+            .expect("temp config should be writable");
+        let settings = Settings::load(path.clone(), true).expect("the override should load");
+        let _ = std::fs::remove_file(&path);
+        assert!(!settings.session.enabled);
+        assert_eq!(settings.session.dir, "training");
+
+        let saved = temp_config_path("session-saved");
+        settings.save(&saved).expect("config should save");
+        let contents = std::fs::read_to_string(&saved).expect("saved config should be readable");
+        let _ = std::fs::remove_file(&saved);
+        let parsed: toml::Table = toml::from_str(&contents).expect("saved config should parse");
+        let session = parsed
+            .get("session")
+            .and_then(toml::Value::as_table)
+            .expect("saved config should contain a [session] section");
+        assert_eq!(
+            session.get("enabled").and_then(toml::Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            session.get("dir").and_then(toml::Value::as_str),
+            Some("training")
+        );
+    }
+
+    /// The value-shape rules: an uninterpretable `enabled` and an empty `dir` are load
+    /// errors naming the offending key, so the invalid-configuration recovery warns about it.
+    /// Types are strict now: a `"yes"`-shaped string is a type error, not a coerced boolean.
+    #[test]
+    fn invalid_session_values_are_load_errors_naming_the_key() {
+        for (body, key) in [
+            ("[session]\nenabled = \"maybe\"\n", "enabled"),
+            ("[session]\ndir = \"\"\n", "dir"),
+        ] {
+            let path = temp_config_path("session-invalid");
+            std::fs::write(&path, body).expect("temp config should be writable");
+            let error = Settings::load(path.clone(), true)
+                .expect_err(&format!("the invalid {key} value must be a load error"));
+            let _ = std::fs::remove_file(&path);
+            let message = error.to_string();
+            assert!(
+                message.contains(key),
+                "the {key} error must name the key: {message}"
+            );
+        }
     }
 }
