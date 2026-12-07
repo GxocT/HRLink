@@ -18,6 +18,7 @@ use crate::app::{AppUpdate, ErrorPopup};
 use crate::broadcast;
 use crate::errors::AppError;
 use crate::session::{SessionLog, SessionRecord, render_session_html, session_file_stem};
+use crate::zones::hex_palette;
 
 /// The periodic rewrite interval: about five minutes, so a crash mid-session always
 /// leaves a record intact up to the last flush. Tests override it.
@@ -28,6 +29,9 @@ pub(super) struct SessionLoggingActor {
     // Used to report a broken record to the app, like every other actor's failure report.
     broadcast_tx: BSender<AppUpdate>,
     log: SessionLog,
+    /// The zone theme index, fixed at the spawn like the maximum: the report paints its
+    /// bands and bars from the theme the run started with.
+    zone_theme: u8,
     flush_interval: Duration,
     /// Fixed at the first write from the frame's start — the first accepted reading: the
     /// JSON record and the HTML report share one stem, and a reconnect never re-stamps an
@@ -42,6 +46,7 @@ impl SessionLoggingActor {
     pub(super) fn new(
         session_dir: PathBuf,
         max_bpm: u16,
+        zone_theme: u8,
         broadcast_tx: BSender<AppUpdate>,
         flush_interval: Duration,
     ) -> Self {
@@ -52,6 +57,7 @@ impl SessionLoggingActor {
             // and reconnects inside the run never split it. Its frame is the readings —
             // nothing is stamped up front.
             log: SessionLog::new(max_bpm),
+            zone_theme,
             flush_interval,
             stem: None,
             output_disabled: false,
@@ -154,7 +160,7 @@ impl SessionLoggingActor {
         )
         .await?;
         if with_html {
-            let html = render_session_html(&record);
+            let html = render_session_html(&record, hex_palette(self.zone_theme));
             self.write_atomically(
                 &self.session_dir.join(format!("{stem}.html")),
                 html.as_bytes(),
@@ -224,7 +230,7 @@ mod tests {
         cancel: CancellationToken,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
-            let mut actor = SessionLoggingActor::new(session_dir, 180, tx, TEST_FLUSH);
+            let mut actor = SessionLoggingActor::new(session_dir, 180, 0, tx, TEST_FLUSH);
             actor.rx_loop(&mut { reading_rx }, cancel).await;
         })
     }

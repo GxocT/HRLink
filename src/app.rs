@@ -605,6 +605,7 @@ impl App {
                 .unwrap_or_else(|| std::path::Path::new("."));
             let session_dir = resolve_session_dir(&self.settings.session.dir, config_dir);
             let max_bpm = self.settings.zones.max_bpm;
+            let zone_theme = self.settings.zones.theme.index();
             let shutdown_requested_clone = self.cancel_actors.clone();
             let broadcast_rx = self.broadcast_tx.subscribe();
             let broadcast_tx = self.broadcast_tx.clone();
@@ -616,6 +617,7 @@ impl App {
                     broadcast_tx,
                     session_dir,
                     max_bpm,
+                    zone_theme,
                     shutdown_requested_clone,
                 )
                 .await;
