@@ -37,7 +37,6 @@ pub struct Hrv {
 }
 
 pub struct SessionLog {
-    started_at: DateTime<Local>,
     max_bpm: u16,
     boundaries: Boundaries,
     series: Vec<SessionReading>,
@@ -61,11 +60,12 @@ pub struct SessionLog {
 }
 
 impl SessionLog {
-    /// A session starting now, with the zone boundaries from the spawn-time `max_bpm`
-    /// snapshot: a mid-session `[zones]` change does not re-derive earlier readings.
-    pub fn new(started_at: DateTime<Local>, max_bpm: u16) -> Self {
+    /// An empty session accumulating readings, with the zone boundaries from the spawn-time
+    /// `max_bpm` snapshot: a mid-session `[zones]` change does not re-derive earlier
+    /// readings. Nothing is stamped up front — the session's frame is its reading series,
+    /// see [`frame`].
+    pub fn new(max_bpm: u16) -> Self {
         Self {
-            started_at,
             max_bpm,
             boundaries: Boundaries::from_max_bpm(max_bpm),
             series: Vec::new(),
@@ -148,8 +148,12 @@ impl SessionLog {
         }
     }
 
-    pub const fn started_at(&self) -> DateTime<Local> {
-        self.started_at
+    /// The training frame: the first and last accepted reading's timestamps — the session's
+    /// start and end. `None` while the series is empty: a session without readings has no
+    /// frame, and the dead air before the first reading or after the last one belongs to
+    /// nobody.
+    pub fn frame(&self) -> Option<(DateTime<Local>, DateTime<Local>)> {
+        Some((self.series.first()?.t, self.series.last()?.t))
     }
 
     /// The spawn-time maximum heart rate the zone boundaries were derived from.
@@ -278,7 +282,7 @@ mod tests {
     }
 
     fn log() -> SessionLog {
-        SessionLog::new(at(0), 180)
+        SessionLog::new(180)
     }
 
     #[test]
@@ -290,6 +294,22 @@ mod tests {
         assert_eq!(log.readings_count(), 2);
         assert_eq!(log.readings()[0].bpm, 142);
         assert_eq!(log.readings()[1].bpm, 62);
+    }
+
+    #[test]
+    fn the_frame_runs_from_the_first_to_the_last_reading() {
+        let mut log = log();
+        log.on_reading(&status(0, 142));
+        log.on_reading(&status(5, 0)); // link-down: not a reading, the frame ignores it
+        log.on_reading(&status(30, 168));
+        assert_eq!(log.frame(), Some((at(0), at(30))));
+    }
+
+    #[test]
+    fn a_single_reading_makes_a_zero_length_frame() {
+        let mut log = log();
+        log.on_reading(&status(15, 120));
+        assert_eq!(log.frame(), Some((at(15), at(15))));
     }
 
     #[test]
@@ -317,6 +337,7 @@ mod tests {
     #[test]
     fn an_empty_session_states_nothing() {
         let log = log();
+        assert_eq!(log.frame(), None);
         assert_eq!(log.avg_bpm(), None);
         assert_eq!(log.min_bpm(), None);
         assert_eq!(log.max_bpm(), None);

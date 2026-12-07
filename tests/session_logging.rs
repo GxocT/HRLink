@@ -122,6 +122,36 @@ async fn a_dummy_run_finalizes_one_record_and_report() {
         "the record carries the spawn-time zone maximum"
     );
 
+    // The frame is the training frame: it starts and ends with the series, not with the
+    // app's start and shutdown.
+    let series = record["series"].as_array().expect("the series array");
+    let first_t = series
+        .first()
+        .and_then(|reading| reading["t"].as_str())
+        .expect("the first reading's timestamp");
+    let last_t = series
+        .last()
+        .and_then(|reading| reading["t"].as_str())
+        .expect("the last reading's timestamp");
+    assert_eq!(
+        record["session"]["started_at"].as_str(),
+        Some(first_t),
+        "the frame starts at the first accepted reading"
+    );
+    assert_eq!(
+        record["session"]["ended_at"].as_str(),
+        Some(last_t),
+        "the frame ends at the last accepted reading"
+    );
+    let first = chrono::DateTime::parse_from_rfc3339(first_t).expect("a parseable timestamp");
+    let last = chrono::DateTime::parse_from_rfc3339(last_t).expect("a parseable timestamp");
+    let expected_duration = (last - first).num_milliseconds() as f64 / 1000.0;
+    assert_eq!(
+        record["session"]["duration_secs"].as_f64(),
+        Some(expected_duration),
+        "the duration is the time between the first and last reading"
+    );
+
     let html = std::fs::read_to_string(&htmls[0]).expect("the report is readable");
     assert!(html.contains("<svg"), "the report carries the chart");
     assert!(

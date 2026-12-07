@@ -105,18 +105,22 @@ pub struct SeriesReading {
 }
 
 impl SessionLog {
-    /// The record as of `ended_at`: the whole series plus every aggregate. A session with
-    /// no accepted reading produces no file at all — this builder is only called when
-    /// finalizing a session that has readings.
-    pub fn record(&self, ended_at: chrono::DateTime<chrono::Local>) -> SessionRecord {
+    /// The record as of the training frame: the whole series plus every aggregate, the frame
+    /// running from the first to the last accepted reading. A session with no accepted
+    /// reading produces no file at all — this builder is only called when finalizing a
+    /// session that has readings.
+    pub fn record(&self) -> SessionRecord {
+        let (started_at, ended_at) = self
+            .frame()
+            .expect("the record is only built for a session that has readings");
         let (battery_start, battery_end) = self.battery();
         let zone_secs = self.zone_secs();
         let hrv = self.hrv();
         SessionRecord {
             session: SessionMeta {
-                started_at: self.started_at().to_rfc3339(),
+                started_at: started_at.to_rfc3339(),
                 ended_at: ended_at.to_rfc3339(),
-                duration_secs: (ended_at - self.started_at()).num_milliseconds() as f64 / 1000.0,
+                duration_secs: (ended_at - started_at).num_milliseconds() as f64 / 1000.0,
             },
             device: self.device().map(|device| DeviceRecord {
                 name: device.name.clone(),
@@ -189,7 +193,7 @@ mod tests {
     }
 
     fn sample_log() -> SessionLog {
-        let mut log = SessionLog::new(at(0), 180);
+        let mut log = SessionLog::new(180);
         log.on_device_connected("Polar H10".into(), "AA:BB:CC:DD:EE:FF".into());
         let mut first = status(0, 120);
         first.battery_level = BatteryLevel::Level(80);
@@ -204,11 +208,17 @@ mod tests {
 
     #[test]
     fn the_record_carries_every_aggregate() {
-        let record = sample_log().record(at(60));
+        let record = sample_log().record();
         assert_eq!(record.session.duration_secs, 60.0);
-        assert!(
-            record.session.started_at.ends_with("+03:00")
-                || record.session.started_at.contains('T')
+        assert_eq!(
+            record.session.started_at,
+            at(0).to_rfc3339(),
+            "the frame starts at the first accepted reading"
+        );
+        assert_eq!(
+            record.session.ended_at,
+            at(60).to_rfc3339(),
+            "the frame ends at the last accepted reading"
         );
         assert_eq!(
             record.device,
@@ -248,12 +258,21 @@ mod tests {
     }
 
     #[test]
+    fn a_single_reading_session_has_a_zero_length_frame() {
+        let mut log = SessionLog::new(180);
+        log.on_reading(&status(15, 120));
+        let record = log.record();
+        assert_eq!(record.session.started_at, record.session.ended_at);
+        assert_eq!(record.session.duration_secs, 0.0);
+    }
+
+    #[test]
     fn unsupported_values_serialize_as_null() {
         // No connect, no battery, no energy, no contact, no RR: every unsupported field
         // is null, never zero.
-        let mut log = SessionLog::new(at(0), 190);
+        let mut log = SessionLog::new(190);
         log.on_reading(&status(0, 100));
-        let record = log.record(at(0));
+        let record = log.record();
         assert_eq!(record.device, None);
         assert_eq!(record.stats.battery_start, None);
         assert_eq!(record.stats.battery_end, None);
@@ -271,7 +290,7 @@ mod tests {
 
     #[test]
     fn the_record_round_trips_through_json() {
-        let record = sample_log().record(at(60));
+        let record = sample_log().record();
         let json = serde_json::to_string(&record).expect("record should serialize");
         let parsed: SessionRecord = serde_json::from_str(&json).expect("record should parse");
         assert_eq!(parsed, record);

@@ -29,8 +29,9 @@ pub(super) struct SessionLoggingActor {
     broadcast_tx: BSender<AppUpdate>,
     log: SessionLog,
     flush_interval: Duration,
-    /// Fixed at the first write: the JSON record and the HTML report share one stem, and
-    /// a reconnect never re-stamps an already-named session.
+    /// Fixed at the first write from the frame's start — the first accepted reading: the
+    /// JSON record and the HTML report share one stem, and a reconnect never re-stamps an
+    /// already-named session.
     stem: Option<String>,
     /// A write failure drops this output — the popup is the report, the app keeps running,
     /// and later flushes stay quiet instead of reporting on every tick.
@@ -47,9 +48,10 @@ impl SessionLoggingActor {
         Self {
             session_dir,
             broadcast_tx,
-            // The session starts at actor spawn: one run of the app is one session, and
-            // reconnects inside the run never split it.
-            log: SessionLog::new(Local::now(), max_bpm),
+            // The log accumulates from the actor spawn: one run of the app is one session,
+            // and reconnects inside the run never split it. Its frame is the readings —
+            // nothing is stamped up front.
+            log: SessionLog::new(max_bpm),
             flush_interval,
             stem: None,
             output_disabled: false,
@@ -136,9 +138,15 @@ impl SessionLoggingActor {
         }
         let stem = self
             .stem
-            .get_or_insert_with(|| session_file_stem(self.log.started_at(), self.log.device()))
+            .get_or_insert_with(|| {
+                let (started_at, _) = self
+                    .log
+                    .frame()
+                    .expect("the reading guard above proves the frame exists");
+                session_file_stem(started_at, self.log.device())
+            })
             .clone();
-        let record: SessionRecord = self.log.record(Local::now());
+        let record: SessionRecord = self.log.record();
         let json = serde_json::to_string_pretty(&record)?;
         self.write_atomically(
             &self.session_dir.join(format!("{stem}.json")),
@@ -196,6 +204,7 @@ impl SessionLoggingActor {
 mod tests {
     use super::*;
     use crate::heart_rate::HeartRateStatus;
+    use chrono::TimeZone;
     use std::path::Path;
     use std::time::Duration;
 
@@ -224,6 +233,23 @@ mod tests {
         HeartRateStatus {
             heart_rate_bpm: bpm,
             timestamp: Local::now(),
+            ..HeartRateStatus::default()
+        }
+    }
+
+    /// A fixed base far from the test's own spawn moment, so a stamp assertion can tell
+    /// the frame's start apart from "when the actor happened to start".
+    fn at(secs: i64) -> chrono::DateTime<Local> {
+        Local
+            .timestamp_opt(1_765_000_000 + secs, 0)
+            .single()
+            .expect("a valid local test time")
+    }
+
+    fn fixed_status(secs: i64, bpm: u16) -> HeartRateStatus {
+        HeartRateStatus {
+            heart_rate_bpm: bpm,
+            timestamp: at(secs),
             ..HeartRateStatus::default()
         }
     }
@@ -285,11 +311,11 @@ mod tests {
             address: "AA:BB:CC:DD:EE:FF".to_string(),
         })
         .expect("the connect event should reach the actor");
-        tx.send(AppUpdate::HeartRateStatus(status(142)))
+        tx.send(AppUpdate::HeartRateStatus(fixed_status(0, 142)))
             .expect("the reading should reach the actor");
         tx.send(AppUpdate::ConnectionLost)
             .expect("the loss should reach the actor");
-        tx.send(AppUpdate::HeartRateStatus(status(168)))
+        tx.send(AppUpdate::HeartRateStatus(fixed_status(30, 168)))
             .expect("the second reading should reach the actor");
 
         let (path, record) = wait_for_record(&dir, 2).await;
@@ -305,6 +331,24 @@ mod tests {
         assert_eq!(record.stats.avg_bpm, Some(155.0));
         assert_eq!(record.settings.max_bpm, 180);
         assert!(path.display().to_string().contains("Polar-H10"));
+        assert_eq!(
+            record.session.started_at,
+            at(0).to_rfc3339(),
+            "the frame starts at the first reading, not at the actor spawn"
+        );
+        assert_eq!(
+            record.session.ended_at,
+            at(30).to_rfc3339(),
+            "the frame ends at the last reading"
+        );
+        let expected_prefix = format!("sess-{}", at(0).format("%Y-%m-%dT%H-%M-%S"));
+        assert!(
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&expected_prefix)),
+            "the stem carries the first reading's time, not the spawn moment: {}",
+            path.display()
+        );
 
         cancel.cancel();
         handle.await.expect("the actor shuts down cleanly");
@@ -383,6 +427,10 @@ mod tests {
             .expect("the reading should reach the actor");
         let (path, record) = wait_for_record(&dir, 1).await;
         assert_eq!(record.series.len(), 1);
+        assert_eq!(
+            record.session.started_at, record.series[0].t,
+            "the frame starts at the first reading"
+        );
 
         // The next flush rewrites the same file with the grown series: rename over an
         // existing file works on Windows, and the JSON parses at every step.
@@ -390,6 +438,10 @@ mod tests {
             .expect("the second reading should reach the actor");
         let (_, grown) = wait_for_record(&dir, 2).await;
         assert_eq!(grown.series.len(), 2);
+        assert_eq!(
+            grown.session.ended_at, grown.series[1].t,
+            "the frame ends at the last reading"
+        );
         assert!(
             !Path::new(&format!("{}.tmp", path.display())).exists(),
             "the temp file must not survive the rename"
@@ -417,7 +469,15 @@ mod tests {
         .expect("the connect event should reach the actor");
         tx.send(AppUpdate::HeartRateStatus(status(142)))
             .expect("the reading should reach the actor");
-        wait_for_record(&dir, 1).await;
+        let (_, record) = wait_for_record(&dir, 1).await;
+        assert_eq!(
+            record.session.started_at, record.series[0].t,
+            "a single reading makes the frame start and end at that reading"
+        );
+        assert_eq!(
+            record.session.started_at, record.session.ended_at,
+            "the frame of one reading is zero-length"
+        );
 
         cancel.cancel();
         handle.await.expect("the actor shuts down cleanly");
