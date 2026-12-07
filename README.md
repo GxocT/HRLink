@@ -66,6 +66,8 @@ the file is rewritten with the defaults (skipped with `-n/--no_save`).
 | `zones.enabled` | `true` | compute the current zone and paint the zone background bands in the BPM+RR chart (`z` toggles the bands, session-only); the zones view stays reachable via `v` either way |
 | `zones.max_bpm` | `190` | your maximum BPM (100-250); zone bounds sit at 60/70/80/90 % of it |
 | `zones.theme` | `ghost` | zone color theme, darkest first: `ghost`, `darkest`, `darker`, `dim` (cycle with `t`, saved) |
+| `session.enabled` | `true` | write a per-session JSON record plus an HTML report; needs an app restart to change |
+| `session.dir` | `sessions` | where the session files go: a relative path joins the configuration file's directory |
 
 ## 🔧 Building
 

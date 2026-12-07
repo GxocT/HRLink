@@ -30,6 +30,8 @@ pub enum AppError {
     Bt(#[from] btleplug::Error),
     #[error("TOML Write Error: {0}")]
     TomlSer(#[from] toml::ser::Error),
+    #[error("JSON serialization error: {0}")]
+    JsonSer(#[from] serde_json::Error),
     #[error("TOML Read Error: {0}")]
     TomlDe(#[from] toml::de::Error),
     #[error("Parse Int Error: {0}")]

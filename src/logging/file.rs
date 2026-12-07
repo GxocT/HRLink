@@ -259,6 +259,8 @@ mod tests {
                 Ok(AppUpdate::Error(popup)) => return popup,
                 Ok(
                     AppUpdate::HeartRateStatus(_)
+                    | AppUpdate::DeviceConnected { .. }
+                    | AppUpdate::ConnectionLost
                     | AppUpdate::HttpReady(_)
                     | AppUpdate::HttpBindFailed { .. },
                 ) => {}

@@ -1,0 +1,22 @@
+# Dummy band 86..=88 stepping two BPM per second, with session recording on and the
+# spawn-time zone maximum pinned: the smoke test runs the app headless, lets the
+# session accumulate, cancels it, and expects one JSON record plus its HTML report
+# finalized under the session directory (relative to this file's directory).
+[misc]
+log_level = "info"
+write_bpm_to_file = false
+write_rr_to_file = false
+
+[dummy]
+enabled = true
+low_bpm = 86
+high_bpm = 88
+bpm_speed = 2.0
+loops_before_dc = 0
+
+[zones]
+max_bpm = 185
+
+[session]
+enabled = true
+dir = "../output/session_smoke"
