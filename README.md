@@ -7,7 +7,7 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 
 ## ✨ Features
 
-- Works with any BLE Heart Rate Monitor (Polar, Coospo, etc.)
+- ❤️ Works with any BLE Heart Rate Monitor (Polar, Coospo, etc.)
 - 📡 HTTP endpoint serving the current BPM — poll it from any client, no extra scripts
 - 📝 `bpm` and `rr` files, one value each — perfect for an OBS Text Source
 - 📈 Terminal UI: live BPM, RR interval, battery, session high/low, BPM/RR charts
@@ -19,6 +19,8 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 - 🔁 Quick reconnect to the saved device on startup
 - 🧪 Dummy mode — test the outputs without owning a sensor
 
+<img src="assets/screenshots/scr_01.png" width="400" alt="BPM+RR view"> &nbsp;&nbsp;&nbsp; <img src="assets/screenshots/scr_02.png" width="400" alt="Zones view">
+
 ## 🚀 Usage
 
 1. Run `hrlink.exe`
@@ -26,9 +28,11 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 3. The TUI title shows the published URL (default `http://127.0.0.1:62151/bpm`) — point your
    client at it
 
-## 🖥️ Screenshots
+## 🖥️ Training Session
 
-<img src="assets/screenshots/scr_01.png" width="400" alt="BPM+RR view"> &nbsp;&nbsp;&nbsp; <img src="assets/screenshots/scr_02.png" width="400" alt="Zones view">
+Each session is saved as a JSON record and an HTML report — summary stats and heart-rate chart with zones.
+
+<img src="assets/screenshots/scr_03.png" width="400" alt="Session report"> &nbsp;&nbsp;&nbsp; <img src="assets/screenshots/scr_04.png" width="400" alt="Time in zones">
 
 ## ⚙️ Configuration
 
