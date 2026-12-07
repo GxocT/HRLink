@@ -49,6 +49,52 @@ fn parse_request_line(request_line: &str) -> Option<(&str, &str)> {
     Some((method, path))
 }
 
+/// Collects the values of every `Accept` header in a header block.
+///
+/// The name match is case-insensitive; header bytes are matched lossily, so invalid UTF-8
+/// simply never matches. Lines without a `:` contribute nothing.
+fn accept_values(headers: &str) -> Vec<String> {
+    headers
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| name.trim().eq_ignore_ascii_case("accept"))
+        .map(|(_, value)| value.trim().to_owned())
+        .collect()
+}
+
+/// The response representation chosen by content negotiation on the `Accept` headers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResponseFormat {
+    Text,
+    Json,
+}
+
+/// Applies the negotiation rule: JSON only when some entry of some `Accept` list is
+/// exactly `application/json` (case-insensitive, `;` parameters discarded) and that entry
+/// does not carry `q=0`; everything else — no header, `*/*`, near-match types — is text.
+fn negotiate_format(accept_values: &[String]) -> ResponseFormat {
+    let json_wanted = accept_values.iter().any(|value| {
+        value.split(',').any(|entry| {
+            let mut parts = entry.split(';');
+            let media_type = parts.next().unwrap_or_default().trim();
+            if !media_type.eq_ignore_ascii_case("application/json") {
+                return false;
+            }
+            // `q=0` marks the type as not acceptable; any other q (or none) is fine.
+            !parts.any(|param| {
+                param.split_once('=').is_some_and(|(name, q)| {
+                    q.trim() == "0" && name.trim().eq_ignore_ascii_case("q")
+                })
+            })
+        })
+    });
+    if json_wanted {
+        ResponseFormat::Json
+    } else {
+        ResponseFormat::Text
+    }
+}
+
 /// Maps a parsed request to its route: only the single configured path answers the value,
 /// every other `GET` path (the former aliases included) is `404`, and any non-`GET`
 /// method is `405`.
@@ -65,15 +111,31 @@ fn value_body(value: u32) -> String {
     format!("{value}\n")
 }
 
+/// Builds the JSON heart-rate body: the fixed `bpm` field, no trailing newline.
+fn json_body(value: u32) -> String {
+    format!("{{\"bpm\": {value}}}")
+}
+
 /// Formats a complete `HTTP/1.1` response with headers and body.
-fn build_response(route: &Route, value: u32) -> Vec<u8> {
-    let (status, reason, body) = match route {
-        Route::ServeValue => (200, "OK", value_body(value)),
-        Route::NotFound => (404, "Not Found", String::new()),
-        Route::MethodNotAllowed => (405, "Method Not Allowed", String::new()),
+///
+/// Every response carries `Access-Control-Allow-Origin: *` so browser clients read the
+/// real status (including `404`/`405`) instead of a generic CORS failure.
+fn build_response(route: &Route, value: u32, format: ResponseFormat) -> Vec<u8> {
+    let (status, reason, content_type, body) = match route {
+        Route::ServeValue => match format {
+            ResponseFormat::Text => (200, "OK", "text/plain; charset=utf-8", value_body(value)),
+            ResponseFormat::Json => (200, "OK", "application/json", json_body(value)),
+        },
+        Route::NotFound => (404, "Not Found", "text/plain; charset=utf-8", String::new()),
+        Route::MethodNotAllowed => (
+            405,
+            "Method Not Allowed",
+            "text/plain; charset=utf-8",
+            String::new(),
+        ),
     };
     format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
     .into_bytes()
@@ -81,9 +143,14 @@ fn build_response(route: &Route, value: u32) -> Vec<u8> {
 
 /// Reads request headers until `\r\n\r\n` with a size cap, a read timeout, and cancellation.
 ///
-/// Returns the request line, or `None` when the connection should be closed without a response.
-async fn read_request_line(stream: &mut TcpStream, cancel: &CancellationToken) -> Option<String> {
-    let headers = async {
+/// Returns the request line and the header block, or `None` when the connection should be
+/// closed without a response. The request line must be valid UTF-8; header bytes are read
+/// lossily, so invalid UTF-8 there simply never matches an `Accept` value.
+async fn read_request(
+    stream: &mut TcpStream,
+    cancel: &CancellationToken,
+) -> Option<(String, String)> {
+    let request = async {
         let mut buf: Vec<u8> = Vec::with_capacity(256);
         let mut chunk = [0u8; 512];
         loop {
@@ -103,11 +170,13 @@ async fn read_request_line(stream: &mut TcpStream, cancel: &CancellationToken) -
             }
         }
         let line_end = buf.windows(2).position(|w| w == b"\r\n")?;
-        String::from_utf8(buf[..line_end].to_vec()).ok()
+        let request_line = String::from_utf8(buf[..line_end].to_vec()).ok()?;
+        let headers = String::from_utf8_lossy(&buf[line_end + 2..]).into_owned();
+        Some((request_line, headers))
     };
 
     tokio::select! {
-        result = tokio::time::timeout(REQUEST_READ_TIMEOUT, headers) => result.ok().flatten(),
+        result = tokio::time::timeout(REQUEST_READ_TIMEOUT, request) => result.ok().flatten(),
         () = cancel.cancelled() => None,
     }
 }
@@ -119,16 +188,18 @@ async fn handle_connection(
     path: Arc<String>,
     cancel: CancellationToken,
 ) {
-    let Some(request_line) = read_request_line(&mut stream, &cancel).await else {
+    let Some((request_line, headers)) = read_request(&mut stream, &cancel).await else {
         return;
     };
     let Some((method, req_path)) = parse_request_line(&request_line) else {
         debug!("Closing connection on unparseable request: {request_line:?}");
         return;
     };
+    let format = negotiate_format(&accept_values(&headers));
     let response = build_response(
         &dispatch(method, req_path, &path),
         value.load(Ordering::Relaxed),
+        format,
     );
     if let Err(err) = stream.write_all(&response).await {
         debug!("HTTP response write failed: {err}");
@@ -339,35 +410,116 @@ mod tests {
 
     #[test]
     fn responses_carry_headers_and_expected_bodies() {
-        let ok = String::from_utf8(build_response(&Route::ServeValue, 172))
-            .expect("response must be valid UTF-8");
+        let ok = String::from_utf8(build_response(
+            &Route::ServeValue,
+            172,
+            ResponseFormat::Text,
+        ))
+        .expect("response must be valid UTF-8");
         let (headers, body) = ok.split_once("\r\n\r\n").expect("headers must end body");
         assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(headers.contains("Content-Type: text/plain; charset=utf-8\r\n"));
+        assert!(headers.contains("Access-Control-Allow-Origin: *\r\n"));
         assert!(headers.contains(&format!("Content-Length: {}\r\n", body.len())));
         assert!(headers.contains("Cache-Control: no-store\r\n"));
         assert_eq!(body, "172\n");
         assert_single_integer(body);
 
-        let not_found = String::from_utf8(build_response(&Route::NotFound, 172))
-            .expect("response must be valid UTF-8");
+        let not_found =
+            String::from_utf8(build_response(&Route::NotFound, 172, ResponseFormat::Text))
+                .expect("response must be valid UTF-8");
         let (headers, body) = not_found
             .split_once("\r\n\r\n")
             .expect("headers must end body");
         assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+        assert!(headers.contains("Access-Control-Allow-Origin: *\r\n"));
         assert!(headers.contains("Content-Length: 0\r\n"));
         assert_eq!(body, "");
         assert!(!not_found.contains("172"));
 
-        let not_allowed = String::from_utf8(build_response(&Route::MethodNotAllowed, 172))
-            .expect("response must be valid UTF-8");
+        let not_allowed = String::from_utf8(build_response(
+            &Route::MethodNotAllowed,
+            172,
+            ResponseFormat::Text,
+        ))
+        .expect("response must be valid UTF-8");
         let (headers, body) = not_allowed
             .split_once("\r\n\r\n")
             .expect("headers must end body");
         assert!(headers.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"));
+        assert!(headers.contains("Access-Control-Allow-Origin: *\r\n"));
         assert!(headers.contains("Content-Length: 0\r\n"));
         assert_eq!(body, "");
         assert!(!not_allowed.contains("172"));
+    }
+
+    #[test]
+    fn json_response_carries_its_content_type_and_cors_header() {
+        let ok = String::from_utf8(build_response(
+            &Route::ServeValue,
+            172,
+            ResponseFormat::Json,
+        ))
+        .expect("response must be valid UTF-8");
+        let (headers, body) = ok.split_once("\r\n\r\n").expect("headers must end body");
+        assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(headers.contains("Content-Type: application/json\r\n"));
+        assert!(headers.contains("Access-Control-Allow-Origin: *\r\n"));
+        assert!(headers.contains(&format!("Content-Length: {}\r\n", body.len())));
+        assert_eq!(body, "{\"bpm\": 172}");
+    }
+
+    #[test]
+    fn accept_values_are_collected_case_insensitively() {
+        let headers = "Host: example\r\nAccept: text/html\r\nACCEPT: */*\r\n\
+                       Accept: application/json\r\nContent-Type: x\r\nNoColonLine\r\n";
+        assert_eq!(
+            accept_values(headers),
+            vec![
+                "text/html".to_string(),
+                "*/*".to_string(),
+                "application/json".to_string()
+            ]
+        );
+        assert_eq!(
+            accept_values("Host: example\r\n"),
+            Vec::<String>::new(),
+            "a request without an Accept header yields no accepted formats"
+        );
+    }
+
+    #[test]
+    fn negotiation_follows_the_accept_list() {
+        let format = |accept: Option<&str>| {
+            // Simulate the header block the connection reader hands over.
+            let values = accept.map_or_else(Vec::new, |value| {
+                accept_values(&format!("Accept: {value}\r\n"))
+            });
+            negotiate_format(&values)
+        };
+        // Absent header and wildcards stay on the plain-text default.
+        assert_eq!(format(None), ResponseFormat::Text);
+        assert_eq!(format(Some("*/*")), ResponseFormat::Text);
+        assert_eq!(
+            format(Some("text/html,application/xhtml+xml")),
+            ResponseFormat::Text
+        );
+        // Exact match, case-insensitive, `;` parameters discarded.
+        assert_eq!(format(Some("application/json")), ResponseFormat::Json);
+        assert_eq!(format(Some("APPLICATION/JSON")), ResponseFormat::Json);
+        assert_eq!(format(Some("application/json;q=0.9")), ResponseFormat::Json);
+        assert_eq!(
+            format(Some("text/html, application/json;q=0.9")),
+            ResponseFormat::Json
+        );
+        // `q=0` is not acceptable; near-match media types are not JSON.
+        assert_eq!(format(Some("application/json;q=0")), ResponseFormat::Text);
+        assert_eq!(
+            format(Some("text/plain, application/json;q=0")),
+            ResponseFormat::Text
+        );
+        assert_eq!(format(Some("application/jsonpath")), ResponseFormat::Text);
+        assert_eq!(format(Some("application/json-seq")), ResponseFormat::Text);
     }
 
     /// Port 0 is a configuration error, so tests bind a probed free port instead.
@@ -423,6 +575,25 @@ mod tests {
             assert_eq!(poll_path(addr, "/game").await, "172\n");
         }
 
+        // Content negotiation: an explicit JSON Accept gets the JSON representation.
+        let json = poll_raw(
+            addr,
+            "GET /game HTTP/1.1\r\nAccept: application/json\r\n\r\n",
+        )
+        .await;
+        assert!(json.starts_with("HTTP/1.1 200 OK\r\n"), "{json:?}");
+        assert!(json.contains("Content-Type: application/json\r\n"));
+        assert!(json.contains("Access-Control-Allow-Origin: *\r\n"));
+        assert!(json.ends_with("\r\n\r\n{\"bpm\": 172}"));
+
+        // A wildcard or absent Accept keeps the unchanged plain-text default.
+        for accept in ["", "Accept: */*\r\n"] {
+            let text = poll_raw(addr, &format!("GET /game HTTP/1.1\r\n{accept}\r\n")).await;
+            assert!(text.contains("Content-Type: text/plain; charset=utf-8\r\n"));
+            assert!(text.contains("Access-Control-Allow-Origin: *\r\n"));
+            assert!(text.ends_with("\r\n\r\n172\n"));
+        }
+
         // A heart rate of 0 (a dropped source) is published as 0, not filtered away.
         tx.send(AppUpdate::HeartRateStatus(HeartRateStatus {
             heart_rate_bpm: 0,
@@ -440,18 +611,20 @@ mod tests {
         assert_eq!(zero_body, "0\n");
 
         // The former aliases are just unknown paths now: no value, and a 405 method does
-        // not break the listener.
+        // not break the listener. Error statuses still carry the CORS header.
         for alias in ["/bpm.txt", "/bpm", "/"] {
             let not_found = poll_raw(addr, &format!("GET {alias} HTTP/1.1\r\n\r\n")).await;
             assert!(
                 not_found.starts_with("HTTP/1.1 404 Not Found"),
                 "{alias} should answer 404: {not_found:?}"
             );
+            assert!(not_found.contains("Access-Control-Allow-Origin: *\r\n"));
             assert!(not_found.ends_with("\r\n\r\n"));
         }
 
         let not_allowed = poll_raw(addr, "POST /game HTTP/1.1\r\n\r\n").await;
         assert!(not_allowed.starts_with("HTTP/1.1 405 Method Not Allowed"));
+        assert!(not_allowed.contains("Access-Control-Allow-Origin: *\r\n"));
 
         // A malformed request line gets no response, and later polls still work.
         let garbage = poll_raw(addr, "GARBAGE\r\n\r\n").await;

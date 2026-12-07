@@ -5,8 +5,9 @@
 //!
 //! The handler does not perform the shutdown itself. It injects the same `cancel_app`
 //! trigger the `q`/Ctrl+C key paths use, so the main flow does the real work: `join_threads`
-//! cancels the actors (the BLE actor disconnects on its own cancel arm) and joins the
-//! threads, signalling "BLE joined" on the way. The handler waits a bounded time for that
+//! cancels the actors (the BLE actor disconnects on its own cancel arm), joins the threads,
+//! and signals "safe to go" once the BLE link is down and the session record has been
+//! written. The handler waits a bounded time for that
 //! signal, then exits: if the main loop is stuck, the disconnect has already landed, so the
 //! exit is still BLE-clean.
 
@@ -28,8 +29,9 @@ const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 /// The shutdown target the handler injects its cancel into and waits on.
 struct Shutdown {
     cancel: CancellationToken,
-    /// Signalled by `App::join_threads` once the BLE thread has been joined, i.e. the link is down.
-    /// `Receiver` is not `Sync`, and the handler may run on a fresh OS thread, so it is locked.
+    /// Signalled by `App::join_threads` once the BLE link is down and the session record
+    /// is written, i.e. the process is safe to exit. `Receiver` is not `Sync`, and the
+    /// handler may run on a fresh OS thread, so it is locked.
     done_rx: Mutex<Receiver<()>>,
 }
 

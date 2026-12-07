@@ -25,6 +25,15 @@ use directories::BaseDirs;
 pub mod args;
 pub mod errors;
 
+/// Tooling surface for offline utilities such as `examples/regen_report.rs`.
+///
+/// The session entity and its HTML renderer, re-exported so tools can rebuild reports
+/// from recorded JSON. The app itself reaches these through private module paths.
+pub mod session_tools {
+    pub use crate::session::{SessionRecord, render_session_html};
+    pub use crate::zones::hex_palette;
+}
+
 mod app;
 mod company_codes;
 #[cfg(windows)]
@@ -35,6 +44,7 @@ mod logging;
 mod macros;
 mod panic_handler;
 mod scan;
+mod session;
 mod settings;
 mod structs;
 mod utils;

@@ -25,11 +25,13 @@ pub enum AppError {
     #[error("Error parsing HTTP address: {0}")]
     HttpUrl(#[from] crate::settings::HttpUrlError),
     #[error("Error parsing config: {0}")]
-    Config(#[from] config::ConfigError),
+    Config(#[from] crate::settings::ConfigError),
     #[error("Bluetooth Error: {0}")]
     Bt(#[from] btleplug::Error),
     #[error("TOML Write Error: {0}")]
     TomlSer(#[from] toml::ser::Error),
+    #[error("JSON serialization error: {0}")]
+    JsonSer(#[from] serde_json::Error),
     #[error("TOML Read Error: {0}")]
     TomlDe(#[from] toml::de::Error),
     #[error("Parse Int Error: {0}")]

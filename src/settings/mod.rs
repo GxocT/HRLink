@@ -1,4 +1,5 @@
-use config::{Config, ConfigError, File as ConfigFile};
+pub mod loader;
+
 use serde_derive::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::Write;
@@ -9,9 +10,26 @@ use tracing::{info, level_filters::LevelFilter};
 
 use crate::errors::AppError;
 
+/// A configuration that could not be loaded: the message names the offending key or
+/// section and carries the reason, so the invalid-configuration recovery warning is
+/// actionable. Produced by [`loader`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
+pub struct ConfigError {
+    pub message: String,
+}
+
+impl ConfigError {
+    fn msg(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
 /// The only top-level sections this configuration accepts. Everything else in a config file
 /// is a load error, so a leftover upstream section is reported instead of silently dropped.
-const ACCEPTED_SECTIONS: [&str; 6] = ["ble", "http", "misc", "dummy", "tui", "zones"];
+const ACCEPTED_SECTIONS: [&str; 7] = ["ble", "http", "misc", "dummy", "tui", "zones", "session"];
 
 /// The only address scheme this app serves. It is never part of a stored value; `http://`
 /// is what the UI and the dashboard display in front of the address.
@@ -20,14 +38,50 @@ pub const HTTP_SCHEME: &str = "http";
 /// The default published address: `host:port/path` without a scheme.
 pub const DEFAULT_HTTP_URL: &str = "127.0.0.1:62151/bpm";
 
-#[derive(Debug, Deserialize, Serialize, Clone, Default, PartialEq)]
-#[serde(deny_unknown_fields)]
+/// The default session-record directory, relative to the configuration file's directory.
+pub const DEFAULT_SESSION_DIR: &str = "sessions";
+
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
 pub struct MiscSettings {
     log_level: String,
     pub write_bpm_to_file: bool,
     pub write_rr_to_file: bool,
     pub bpm_file_path: String,
     pub rr_file_path: String,
+}
+
+impl Default for MiscSettings {
+    fn default() -> Self {
+        Self {
+            log_level: "debug".to_string(),
+            write_bpm_to_file: false,
+            write_rr_to_file: false,
+            bpm_file_path: default_bpm_file_path(),
+            rr_file_path: default_rr_file_path(),
+        }
+    }
+}
+
+/// Default BPM output path: a debug build runs from `target/debug`, so the file lands one
+/// level above; a release build writes it beside the executable.
+fn default_bpm_file_path() -> String {
+    if cfg!(debug_assertions) {
+        "../../bpm"
+    } else {
+        "bpm"
+    }
+    .to_string()
+}
+
+/// Default RR output path, with the same debug/release rule as [`default_bpm_file_path`].
+fn default_rr_file_path() -> String {
+    if cfg!(debug_assertions) {
+        "../../rr"
+    } else {
+        "rr"
+    }
+    .to_string()
 }
 
 /// Which dashboard screen the app shows. `tui.view_mode` is the only source of the view:
@@ -80,8 +134,8 @@ impl serde::Serialize for ViewMode {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone, Default, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+#[serde(default, deny_unknown_fields)]
 pub struct TuiSettings {
     pub session_stats_use_12hr: bool,
     pub chart_rr_enabled: bool,
@@ -92,8 +146,22 @@ pub struct TuiSettings {
     pub view_mode: ViewMode,
 }
 
-#[derive(Debug, Deserialize, Serialize, Default, PartialEq)]
-#[serde(deny_unknown_fields)]
+impl Default for TuiSettings {
+    fn default() -> Self {
+        Self {
+            session_stats_use_12hr: true,
+            chart_rr_enabled: true,
+            chart_rr_max: 2.0,
+            chart_rr_clamp_high: true,
+            chart_rr_clamp_low: false,
+            charts_combine: true,
+            view_mode: ViewMode::BpmRr,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
 pub struct BLESettings {
     pub never_ask_to_save: bool,
     pub saved_name: String,
@@ -102,8 +170,20 @@ pub struct BLESettings {
     pub packet_timeout_secs: u8,
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone, Default, PartialEq)]
-#[serde(deny_unknown_fields)]
+impl Default for BLESettings {
+    fn default() -> Self {
+        Self {
+            never_ask_to_save: false,
+            saved_name: String::new(),
+            saved_address: String::new(),
+            rr_ignore_after_empty: 0,
+            packet_timeout_secs: 30,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+#[serde(default, deny_unknown_fields)]
 pub struct DummySettings {
     // When enabled, BLE is disabled
     pub enabled: bool,
@@ -111,6 +191,18 @@ pub struct DummySettings {
     pub high_bpm: u16,
     pub bpm_speed: f32,
     pub loops_before_dc: u16,
+}
+
+impl Default for DummySettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            low_bpm: 50,
+            high_bpm: 120,
+            bpm_speed: 1.5,
+            loops_before_dc: 2,
+        }
+    }
 }
 
 /// The zone color theme, declared darkest palette first: `ghost` is the default and
@@ -187,21 +279,50 @@ impl serde::Serialize for ZoneTheme {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone, Default, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
 pub struct ZoneSettings {
     pub enabled: bool,
     pub max_bpm: u16,
     pub theme: ZoneTheme,
 }
 
+impl Default for ZoneSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_bpm: 190,
+            theme: ZoneTheme::Ghost,
+        }
+    }
+}
+
 /// The accepted `zones.max_bpm` range, checked after deserialisation so the error names
 /// the offending value. The settings field validates against the same range.
 pub const ZONE_MAX_BPM_RANGE: std::ops::RangeInclusive<u16> = 100..=250;
 
+/// Session recording: whether the app writes a per-session JSON record plus HTML report, and
+/// the directory they go to. Like `[misc]`/`[ble]`/`[dummy]`, a change needs an actor restart
+/// (the session actor spawns at init), so the section stays out of the settings editor.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct SessionSettings {
+    pub enabled: bool,
+    pub dir: String,
+}
+
+impl Default for SessionSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            dir: DEFAULT_SESSION_DIR.to_string(),
+        }
+    }
+}
+
 /// The published address: `host:port/path` with no URI scheme in the stored value.
-#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
 pub struct HttpSettings {
     pub enabled: bool,
     pub url: String,
@@ -326,8 +447,8 @@ impl HttpUrlParts {
 /// Port assumed when the editable value leaves it out.
 const DEFAULT_HTTP_PORT: u16 = 62151;
 
-#[derive(Debug, Deserialize, Serialize, Default, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub ble: BLESettings,
     pub http: HttpSettings,
@@ -335,108 +456,22 @@ pub struct Settings {
     pub dummy: DummySettings,
     pub tui: TuiSettings,
     pub zones: ZoneSettings,
+    pub session: SessionSettings,
 }
 
 impl Settings {
-    #[allow(clippy::needless_late_init)]
+    /// Reads and strict-deserialises the configuration file. The loading mechanism lives in
+    /// [`loader`]: strict section, key, and type checks plus the post-checks that name an
+    /// invalid value all live there.
     pub fn load(config_path: PathBuf, required: bool) -> Result<Self, AppError> {
-        let default_log_level = "debug";
-        let default_bpm_path = if cfg!(debug_assertions) {
-            // Debug build default params
-            // (assuming it's in target/debug/)
-            "../../bpm"
-        } else {
-            // Release build default params
-            "bpm"
-        };
-        let default_rr_path = if cfg!(debug_assertions) {
-            // Debug build default params
-            // (assuming it's in target/debug/)
-            "../../rr"
-        } else {
-            // Release build default params
-            "rr"
-        };
-
-        // TODO: New way of doing defaults
-        // Either use serde's defaults and skip the extra config crate entirely (doesn't look like it supports serde defaults?)
-        // or switch to something more sane like figment or confique
-        let config = Config::builder()
-            // Start off by merging in the "default" configuration file
-            .add_source(ConfigFile::from(config_path).required(required))
-            .set_default("ble.never_ask_to_save", false)?
-            .set_default("ble.saved_address", "")?
-            .set_default("ble.saved_name", "")?
-            .set_default("ble.rr_ignore_after_empty", 0)?
-            .set_default("ble.packet_timeout_secs", 30)?
-            .set_default("http.enabled", true)?
-            .set_default("http.url", DEFAULT_HTTP_URL)?
-            .set_default("misc.log_level", default_log_level)?
-            .set_default("misc.write_bpm_to_file", false)?
-            .set_default("misc.write_rr_to_file", false)?
-            .set_default("misc.bpm_file_path", default_bpm_path)?
-            .set_default("misc.rr_file_path", default_rr_path)?
-            .set_default("tui.session_stats_use_12hr", true)?
-            .set_default("tui.chart_rr_enabled", true)?
-            .set_default("tui.chart_rr_max", 2.0)?
-            .set_default("tui.chart_rr_clamp_high", true)?
-            .set_default("tui.chart_rr_clamp_low", false)?
-            .set_default("tui.charts_combine", true)?
-            .set_default("tui.view_mode", "bpm_rr")?
-            .set_default("dummy.enabled", false)?
-            .set_default("dummy.low_bpm", 50)?
-            .set_default("dummy.high_bpm", 120)?
-            .set_default("dummy.bpm_speed", 1.5)?
-            .set_default("dummy.loops_before_dc", 2)?
-            .set_default("zones.enabled", true)?
-            .set_default("zones.max_bpm", 190)?
-            .set_default("zones.theme", "ghost")?
-            .build()?;
-
-        // Strict configuration: the `config` crate merges every source into one table, so a
-        // leftover section from an upstream config (an `[osc]`, a `[websocket]`, ...) shows up
-        // as an extra top-level key here. Reject it before deserialising, naming the section.
-        // Keys *inside* a known section are rejected by `deny_unknown_fields` in the
-        // `try_deserialize` below.
-        let top_level = config.cache.clone().into_table()?;
-        for key in top_level.keys() {
-            if !ACCEPTED_SECTIONS.contains(&key.as_str()) {
-                return Err(AppError::Config(ConfigError::Message(format!(
-                    "unexpected configuration section `{key}`; accepted sections are {}",
-                    ACCEPTED_SECTIONS.join(", ")
-                ))));
-            }
-        }
-
-        let settings: Self = config.try_deserialize()?;
-
-        // The strict `[http]` shape ends at the keys: the `url` value itself must parse into
-        // host/port/path components, so a bad value is a load error naming the component.
-        HttpUrlParts::parse(&settings.http.url)
-            .map_err(|err| AppError::Config(ConfigError::Message(format!("http.url: {err}"))))?;
-
-        // `[zones].max_bpm` must be a plausible human maximum: the range check runs after
-        // deserialisation so the error names the value the file carries.
-        if !ZONE_MAX_BPM_RANGE.contains(&settings.zones.max_bpm) {
-            return Err(AppError::Config(ConfigError::Message(format!(
-                "zones.max_bpm: {} is not a whole number in the range {}-{}",
-                settings.zones.max_bpm,
-                ZONE_MAX_BPM_RANGE.start(),
-                ZONE_MAX_BPM_RANGE.end()
-            ))));
-        }
-
-        Ok(settings)
+        loader::load(config_path, required)
     }
 
-    /// The built-in default configuration: the same `set_default` chain `load` merges,
-    /// applied to no file. This is what a fresh install gets and what an invalid
-    /// configuration is reset to — always a configuration that loads cleanly (the derived
-    /// `Default` is not: `zones.max_bpm` would be 0, outside the accepted range).
+    /// The built-in default configuration: the hand-written `Default` impls are the single
+    /// source of truth for defaults. This is what a fresh install gets and what an invalid
+    /// configuration is reset to — always a configuration that loads cleanly.
     pub fn defaults() -> Self {
-        // A path that does not exist, with `required: false`: only the default chain applies.
-        Self::load(PathBuf::from("__hrlink_defaults__"), false)
-            .expect("the default chain must always load")
+        Self::default()
     }
 
     // TODO look into blank configs being saved on crash?
@@ -667,11 +702,11 @@ mod tests {
         let path = temp_config_path("all-sections");
         std::fs::write(
             &path,
-            "[ble]\nsaved_name = \"Polar H10\"\n\n[http]\nenabled = true\nurl = \"127.0.0.1:63222/bpm\"\n\n[misc]\nlog_level = \"info\"\n\n[dummy]\nenabled = false\n\n[tui]\nsession_stats_use_12hr = true\n\n[zones]\nenabled = true\nmax_bpm = 188\ntheme = \"dim\"\n",
+            "[ble]\nsaved_name = \"Polar H10\"\n\n[http]\nenabled = true\nurl = \"127.0.0.1:63222/bpm\"\n\n[misc]\nlog_level = \"info\"\n\n[dummy]\nenabled = false\n\n[tui]\nsession_stats_use_12hr = true\n\n[zones]\nenabled = true\nmax_bpm = 188\ntheme = \"dim\"\n\n[session]\nenabled = true\ndir = \"training\"\n",
         )
         .expect("temp config should be writable");
         let settings = Settings::load(path.clone(), true)
-            .expect("a config holding all six accepted sections should load");
+            .expect("a config holding all seven accepted sections should load");
         let _ = std::fs::remove_file(&path);
 
         assert_eq!(settings.ble.saved_name, "Polar H10");
@@ -680,6 +715,8 @@ mod tests {
         assert!(settings.tui.session_stats_use_12hr);
         assert_eq!(settings.zones.max_bpm, 188);
         assert_eq!(settings.zones.theme, ZoneTheme::Dim);
+        assert!(settings.session.enabled);
+        assert_eq!(settings.session.dir, "training");
     }
 
     #[test]
@@ -864,5 +901,67 @@ mod tests {
         );
         assert_eq!(reloaded.zones.max_bpm, settings.zones.max_bpm);
         assert_eq!(reloaded.tui.view_mode, settings.tui.view_mode);
+    }
+
+    /// A config carrying no `[session]` section still gets the shipped defaults.
+    #[test]
+    fn session_defaults_apply_without_the_section() {
+        let settings = Settings::load(temp_config_path("session-default"), false)
+            .expect("defaults should load without a [session] section");
+        assert!(settings.session.enabled);
+        assert_eq!(settings.session.dir, DEFAULT_SESSION_DIR);
+    }
+
+    /// Custom `[session]` values load and survive a save round trip: the saved file carries
+    /// the section with its full key set (the write shape covers all seven sections).
+    #[test]
+    fn session_overrides_round_trip() {
+        let path = temp_config_path("session-override");
+        std::fs::write(&path, "[session]\nenabled = false\ndir = \"training\"\n")
+            .expect("temp config should be writable");
+        let settings = Settings::load(path.clone(), true).expect("the override should load");
+        let _ = std::fs::remove_file(&path);
+        assert!(!settings.session.enabled);
+        assert_eq!(settings.session.dir, "training");
+
+        let saved = temp_config_path("session-saved");
+        settings.save(&saved).expect("config should save");
+        let contents = std::fs::read_to_string(&saved).expect("saved config should be readable");
+        let _ = std::fs::remove_file(&saved);
+        let parsed: toml::Table = toml::from_str(&contents).expect("saved config should parse");
+        let session = parsed
+            .get("session")
+            .and_then(toml::Value::as_table)
+            .expect("saved config should contain a [session] section");
+        assert_eq!(
+            session.get("enabled").and_then(toml::Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            session.get("dir").and_then(toml::Value::as_str),
+            Some("training")
+        );
+    }
+
+    /// The value-shape rules: an uninterpretable `enabled` and an empty `dir` are load
+    /// errors naming the offending key, so the invalid-configuration recovery warns about it.
+    /// Types are strict now: a `"yes"`-shaped string is a type error, not a coerced boolean.
+    #[test]
+    fn invalid_session_values_are_load_errors_naming_the_key() {
+        for (body, key) in [
+            ("[session]\nenabled = \"maybe\"\n", "enabled"),
+            ("[session]\ndir = \"\"\n", "dir"),
+        ] {
+            let path = temp_config_path("session-invalid");
+            std::fs::write(&path, body).expect("temp config should be writable");
+            let error = Settings::load(path.clone(), true)
+                .expect_err(&format!("the invalid {key} value must be a load error"));
+            let _ = std::fs::remove_file(&path);
+            let message = error.to_string();
+            assert!(
+                message.contains(key),
+                "the {key} error must name the key: {message}"
+            );
+        }
     }
 }

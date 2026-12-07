@@ -7,7 +7,7 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 
 ## ✨ Features
 
-- Works with any BLE Heart Rate Monitor (Polar, Coospo, etc.)
+- ❤️ Works with any BLE Heart Rate Monitor (Polar, Coospo, etc.)
 - 📡 HTTP endpoint serving the current BPM — poll it from any client, no extra scripts
 - 📝 `bpm` and `rr` files, one value each — perfect for an OBS Text Source
 - 📈 Terminal UI: live BPM, RR interval, battery, session high/low, BPM/RR charts
@@ -19,6 +19,8 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 - 🔁 Quick reconnect to the saved device on startup
 - 🧪 Dummy mode — test the outputs without owning a sensor
 
+<img src="assets/screenshots/scr_01.png" width="400" alt="BPM+RR view"> &nbsp;&nbsp;&nbsp; <img src="assets/screenshots/scr_02.png" width="400" alt="Zones view">
+
 ## 🚀 Usage
 
 1. Run `hrlink.exe`
@@ -26,17 +28,21 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 3. The TUI title shows the published URL (default `http://127.0.0.1:62151/bpm`) — point your
    client at it
 
-## 🖥️ Screenshots
+## 🖥️ Training Session
 
-<img src="assets/screenshots/scr_01.png" width="400" alt="BPM+RR view"> &nbsp;&nbsp;&nbsp; <img src="assets/screenshots/scr_02.png" width="400" alt="Zones view">
+Each session is saved as a JSON record and an HTML report — summary stats and heart-rate chart with zones.
+
+<img src="assets/screenshots/scr_03.png" width="400" alt="Session report"> &nbsp;&nbsp;&nbsp; <img src="assets/screenshots/scr_04.png" width="400" alt="Time in zones">
 
 ## ⚙️ Configuration
 
 `hrlink.toml` sits next to the executable (always for `portable` builds) or in
-`%APPDATA%\hrlink\`. A configuration that fails validation (unknown sections or keys,
-out-of-range values, removed legacy keys) does not stop the app: a warning naming the
-problem is logged, the app starts with its built-in defaults, and the file is rewritten
-with the defaults (skipped with `-n/--no_save`).
+`%APPDATA%\hrlink\`. Value types are strict: a boolean key takes only `true`/`false`,
+number keys only numbers, string keys only quoted strings — a quoted or mismatched value
+(`enabled = "yes"`) is not coerced. A configuration that fails validation (unknown sections
+or keys, mistyped or out-of-range values, removed legacy keys) does not stop the app: a
+warning naming the offending key is logged, the app starts with its built-in defaults, and
+the file is rewritten with the defaults (skipped with `-n/--no_save`).
 
 | Key | Default | What it does |
 | --- | --- | --- |
@@ -64,6 +70,8 @@ with the defaults (skipped with `-n/--no_save`).
 | `zones.enabled` | `true` | compute the current zone and paint the zone background bands in the BPM+RR chart (`z` toggles the bands, session-only); the zones view stays reachable via `v` either way |
 | `zones.max_bpm` | `190` | your maximum BPM (100-250); zone bounds sit at 60/70/80/90 % of it |
 | `zones.theme` | `ghost` | zone color theme, darkest first: `ghost`, `darkest`, `darker`, `dim` (cycle with `t`, saved) |
+| `session.enabled` | `true` | write a per-session JSON record plus an HTML report; needs an app restart to change |
+| `session.dir` | `sessions` | where the session files go: a relative path joins the configuration file's directory |
 
 ## 🔧 Building
 

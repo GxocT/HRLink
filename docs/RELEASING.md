@@ -59,3 +59,14 @@ Get-FileHash -Algorithm SHA512 .\HRLink-v0.3.0-win-x64.zip
 ```
 
 The hex string must match `HRLink-v0.3.0-win-x64.zip.sha512` from the release.
+
+## Breaking changes pending announcement
+
+Record each here, then fold it into the next `release-notes/<tag>.md` at release time:
+
+- **Strict configuration value types**: scalar values are now type-checked — boolean keys
+  accept only TOML booleans (`true`/`false`), integer keys only integers, string keys only
+  quoted strings. A config carrying a coerced value (`enabled = "yes"`, `max_bpm = "188"`,
+  `saved_name = 123`) no longer loads: the app logs a warning naming the offending key and
+  the file position, starts on its built-in defaults, and rewrites the file in the strict
+  shape (skipped with `-n/--no_save`). Well-typed configs load exactly as before.
