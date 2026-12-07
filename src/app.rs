@@ -278,10 +278,10 @@ impl App {
             // reaction is a warn log and a fresh default file, unless `-n` forbids the write.
             Err(e) => {
                 warn!("Configuration invalid ({}); starting with defaults", e);
-                if allow_modifying_config {
-                    if let Err(write_err) = Settings::defaults().save(&config_path) {
-                        error!("Failed to write the default configuration: {}", write_err);
-                    }
+                if allow_modifying_config
+                    && let Err(write_err) = Settings::defaults().save(&config_path)
+                {
+                    error!("Failed to write the default configuration: {}", write_err);
                 }
                 Settings::defaults()
             }
@@ -823,7 +823,7 @@ impl App {
     /// The dashboard screen to render: `tui.view_mode` is the only source, written both by
     /// the `v` quick toggle and by the settings row. `zones.enabled` does not pin it - the
     /// zone screen stays reachable while the background bands are off.
-    pub fn effective_view(&self) -> ViewMode {
+    pub const fn effective_view(&self) -> ViewMode {
         self.settings.tui.view_mode
     }
 

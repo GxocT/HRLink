@@ -142,7 +142,7 @@ pub const fn ghost_palette() -> [Color; 5] {
 /// `3 = dim` (the brightest). Everything the first three arms do not name - the legitimate
 /// `3` and any impossible out-of-range value - gets the brightest palette, so a future
 /// bug stays readable instead of painting the faintest one.
-pub fn palette(theme: u8) -> [Color; 5] {
+pub const fn palette(theme: u8) -> [Color; 5] {
     match theme {
         0 => ghost_palette(),
         1 => darkest_palette(),
