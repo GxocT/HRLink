@@ -21,15 +21,20 @@ const CURVE_COLOR: &str = "#e8e8e8";
 /// shows a zero that was not measured.
 const NOT_REPORTED: &str = "<span class=\"null\">не заявлено</span>";
 
-/// Chart geometry in viewBox units.
-const CHART_WIDTH: f64 = 800.0;
+/// Chart geometry in viewBox units. The canvas extends past `PLOT_RIGHT` on purpose:
+/// the zone boundary labels sit just right of the plot and need room for up to three
+/// digits without being clipped by the viewBox edge.
+const CHART_WIDTH: f64 = 820.0;
 const CHART_HEIGHT: f64 = 320.0;
-const PLOT_LEFT: f64 = 50.0;
+/// Left gutter kept small: the zone boundary labels live on the right edge, so the
+/// plot starts near the canvas edge instead of reserving an empty axis column.
+const PLOT_LEFT: f64 = 10.0;
 const PLOT_RIGHT: f64 = 780.0;
 const PLOT_TOP: f64 = 10.0;
 const PLOT_BOTTOM: f64 = 280.0;
 
 /// Renders the full report for one session record.
+#[must_use]
 pub fn render_session_html(record: &SessionRecord) -> String {
     let mut html = String::with_capacity(16 * 1024);
     html.push_str("<!DOCTYPE html>\n");
@@ -488,7 +493,7 @@ mod tests {
         // First reading at the plot's left edge, last at the right: the x-axis spans the
         // whole session, so a gap would read as a long segment. y_for(120, 180) = 100,
         // y_for(168, 180) = 28.
-        assert!(html.contains("points=\"50.0,100.0 780.0,28.0\""));
+        assert!(html.contains("points=\"10.0,100.0 780.0,28.0\""));
     }
 
     #[test]
@@ -530,7 +535,7 @@ mod tests {
         let html = render_session_html(&rec);
         assert!(html.contains("<svg"));
         assert!(
-            html.contains("points=\"50.0,"),
+            html.contains("points=\"10.0,"),
             "the single point sits at the plot edge"
         );
         assert!(html.contains("120.0"));
