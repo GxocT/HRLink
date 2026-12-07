@@ -25,7 +25,7 @@ pub enum AppError {
     #[error("Error parsing HTTP address: {0}")]
     HttpUrl(#[from] crate::settings::HttpUrlError),
     #[error("Error parsing config: {0}")]
-    Config(#[from] config::ConfigError),
+    Config(#[from] crate::settings::ConfigError),
     #[error("Bluetooth Error: {0}")]
     Bt(#[from] btleplug::Error),
     #[error("TOML Write Error: {0}")]

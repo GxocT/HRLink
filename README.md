@@ -33,10 +33,12 @@ single-value `bpm` / `rr` text files. A small terminal UI picks the device and s
 ## ⚙️ Configuration
 
 `hrlink.toml` sits next to the executable (always for `portable` builds) or in
-`%APPDATA%\hrlink\`. A configuration that fails validation (unknown sections or keys,
-out-of-range values, removed legacy keys) does not stop the app: a warning naming the
-problem is logged, the app starts with its built-in defaults, and the file is rewritten
-with the defaults (skipped with `-n/--no_save`).
+`%APPDATA%\hrlink\`. Value types are strict: a boolean key takes only `true`/`false`,
+number keys only numbers, string keys only quoted strings — a quoted or mismatched value
+(`enabled = "yes"`) is not coerced. A configuration that fails validation (unknown sections
+or keys, mistyped or out-of-range values, removed legacy keys) does not stop the app: a
+warning naming the offending key is logged, the app starts with its built-in defaults, and
+the file is rewritten with the defaults (skipped with `-n/--no_save`).
 
 | Key | Default | What it does |
 | --- | --- | --- |
