@@ -138,6 +138,22 @@ pub const fn ghost_palette() -> [Color; 5] {
     ]
 }
 
+/// The selected palette as CSS hex strings, for consumers that cannot carry ratatui
+/// types - the HTML report paints its chart bands and zone bars from this mirror.
+///
+/// The order and the fallback arm match [`palette`] exactly, and the mirror test below
+/// pins the two together colour for colour.
+#[must_use]
+pub const fn hex_palette(theme: u8) -> [&'static str; 5] {
+    match theme {
+        0 => ["#222222", "#223a4a", "#223a22", "#3a2a12", "#3a2222"],
+        1 => ["#2a2a2a", "#2a4a5a", "#2a4a2a", "#4a3a1a", "#4a2a2a"],
+        2 => ["#3a3a3a", "#3a5a6a", "#3a5a3a", "#5a4a2a", "#5a3a3a"],
+        // `3` is `dim`, and anything past it stays on the readable palette too.
+        _ => ["#4a4a4a", "#4a6a7a", "#4a6a4a", "#6a5a3a", "#6a4a4a"],
+    }
+}
+
 /// The palette selected by the `ZoneTheme` index: `0 = ghost` (the darkest) through
 /// `3 = dim` (the brightest). Everything the first three arms do not name - the legitimate
 /// `3` and any impossible out-of-range value - gets the brightest palette, so a future
@@ -239,5 +255,25 @@ mod tests {
             dim_palette(),
             "an unreachable out-of-range index falls back to the readable palette"
         );
+    }
+
+    /// The hex mirror must match the ratatui palettes colour for colour, for every theme
+    /// index and the out-of-range fallback, so the HTML report can never drift from the
+    /// TUI theme it claims to paint.
+    #[test]
+    fn the_hex_mirror_matches_the_ratatui_palettes() {
+        for theme in [0u8, 1, 2, 3, 4] {
+            let hex = hex_palette(theme);
+            for (index, color) in palette(theme).iter().enumerate() {
+                let Color::Rgb(r, g, b) = *color else {
+                    panic!("every palette entry is an RGB color")
+                };
+                assert_eq!(
+                    hex[index],
+                    format!("#{r:02x}{g:02x}{b:02x}"),
+                    "theme {theme}, zone {index}"
+                );
+            }
+        }
     }
 }

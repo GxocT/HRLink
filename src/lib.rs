@@ -31,6 +31,7 @@ pub mod errors;
 /// from recorded JSON. The app itself reaches these through private module paths.
 pub mod session_tools {
     pub use crate::session::{SessionRecord, render_session_html};
+    pub use crate::zones::hex_palette;
 }
 
 mod app;

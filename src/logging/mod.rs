@@ -42,11 +42,13 @@ pub async fn session_logging_thread(
     broadcast_tx: BSender<AppUpdate>,
     session_dir: PathBuf,
     max_bpm: u16,
+    zone_theme: u8,
     cancel_token: CancellationToken,
 ) {
     let mut logging = SessionLoggingActor::new(
         session_dir,
         max_bpm,
+        zone_theme,
         broadcast_tx,
         session::DEFAULT_FLUSH_INTERVAL,
     );

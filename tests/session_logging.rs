@@ -159,7 +159,7 @@ async fn a_dummy_run_finalizes_one_record_and_report() {
         "the report carries no JavaScript"
     );
     assert!(
-        html.contains("не заявлено"),
+        html.contains("not reported"),
         "the report states what the dummy does not report"
     );
 

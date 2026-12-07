@@ -9,14 +9,20 @@
 
 use std::process::ExitCode;
 
-use hrlink::session_tools::{SessionRecord, render_session_html};
+use hrlink::session_tools::{SessionRecord, hex_palette, render_session_html};
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let (Some(json_path), Some(out_path)) = (args.next(), args.next()) else {
-        eprintln!("usage: regen_report.exe <record.json> <out.html>");
+        eprintln!("usage: regen_report.exe <record.json> <out.html> [zone-theme]");
         return ExitCode::FAILURE;
     };
+    // The record carries no theme, so the palette comes from an argument: 0 = ghost (the
+    // app's default) through 3 = dim.
+    let zone_theme = args
+        .next()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
 
     let record = match load(&json_path) {
         Ok(record) => record,
@@ -25,7 +31,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let html = render_session_html(&record);
+    let html = render_session_html(&record, hex_palette(zone_theme));
     if let Err(error) = std::fs::write(&out_path, html) {
         eprintln!("cannot write {out_path}: {error}");
         return ExitCode::FAILURE;
