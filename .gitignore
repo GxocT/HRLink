@@ -12,3 +12,5 @@ AGENTS.md
 .agents/
 .zed/
 openspec/
+# Original captures behind the README screenshots; the README itself uses scr_01.png / scr_02.png
+assets/screenshots/*_orig.png
